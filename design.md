@@ -1,7 +1,7 @@
 # AI 狼人杀 App 设计方案
 
 > 版本：v1.0  
-> 日期：2026-03-26  
+> 日期：2026-03-27  
 > 作者：小虾 🦐
 
 ---
@@ -18,16 +18,17 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 ### 1.2 核心卖点
 
 - 6-12 人可配，经典板型全覆盖
-- 12 种 AI 人设，各有性格，会演戏会推理会撒谎
-- 语音 + 文字双模态交互，沉浸感强
-- 纯单机，无需注册账号，开箱即用
-- 用户自带 API Key，token 费用自主可控
+- 12 种 AI 人设（支持自定义编辑），各有性格
+- 语音 + 文字双模态交互（TTS 播报 + 语音输入）
+- 纯单机，无需注册账号
+- 通过 OpenRouter 接入 mimo-v2-pro，用户自带 API Key
 
 ### 1.3 约束
 
 - **纯单机**：无联网对战、无排行榜、无账号系统
-- **唯一联网点**：调用大模型 API（GLM-5 / mimo-v2-omni）和 TTS API（mimo-v2-tts）
-- 用户在设置中自行配置模型 ID 和 API Key
+- **唯一联网点**：调用大模型 API（OpenRouter / mimo-v2-pro）和 TTS API
+- 用户在设置中自行配置 OpenRouter API Key
+- 所有数据存储在本地 Room 数据库
 
 ---
 
@@ -359,10 +360,26 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 
 | 模块 | 技术方案 | 说明 |
 |---|---|---|
-| 语言 | **Kotlin** | 主开发语言 |
-| UI 框架 | **Jetpack Compose** | 声明式 UI |
-| 游戏引擎 | **Java 模块** | 纯 Java 编写的游戏逻辑核心 |
-| 网络 | Retrofit + OkHttp | 调用 LLM/TTS API |
+| 语言 | **Kotlin** + **Java** | UI 层 Kotlin，引擎层 Java |
+| UI 框架 | **Jetpack Compose** | 声明式 UI，Material3 |
+| DI | **Hilt** | 依赖注入 |
+| 数据库 | **Room** | 配置、战绩、回放持久化 |
+| 导航 | **Navigation Compose** | 页面路由 |
+| 状态管理 | **StateFlow** + **ViewModel** | 单向数据流 |
+| 网络 | **OkHttp** | 调用 OpenRouter / TTS API |
+| 语音 | **SpeechRecognizer** + **MediaPlayer** | 语音输入 + TTS 播放 |
+| 存储 | **SharedPreferences** | 人设 JSON 持久化 |
+
+#### 模块结构
+
+| 模块 | 语言 | 职责 |
+|---|---|---|
+| `engine` | Java | 状态机、规则引擎、投票系统、夜间处理、角色分配 |
+| `ai-service` | Java | LLM Client、TTS Client、PromptBuilder、AIDecisionEngine |
+| `data` | Java | Room 实体、DAO、数据库 |
+| `voice` | Kotlin | 语音模块（预留） |
+| `personas` | assets | 12 种人设 JSON + Prompt 模板 MD |
+| `app` | Kotlin | UI 层（Compose Screen + ViewModel + DI） |
 | 数据库 | **Room (SQLite)** | 游戏存档、配置、回放 |
 | 语音输入 | Android SpeechRecognizer | 实时语音转文字 |
 | 语音播放 | ExoPlayer | 播放 AI 语音 |
@@ -473,27 +490,42 @@ werewolf-project/
 
 ## 5. 界面设计
 
-### 5.1 页面结构
+### 5.1 页面结构（已实现）
 
 ```
-┌─────────────────────────────────────┐
-│              首页                     │
-│                                      │
-│    🐺 AI 狼人杀                      │
-│                                      │
-│   ┌────────────┐  ┌────────────┐    │
-│   │  🎮 开始游戏 │  │ 👁️ 观战模式 │    │
-│   └────────────┘  └────────────┘    │
-│                                      │
-│   ┌────────────┐  ┌────────────┐    │
-│   │  📖 角色图鉴 │  │ 📊 战绩记录 │    │
-│   └────────────┘  └────────────┘    │
-│                                      │
-│   ┌────────────┐                     │
-│   │  ⚙️ 设置    │                     │
-│   └────────────┘                     │
-└─────────────────────────────────────┘
+首页 HomeScreen
+├── 🎮 开始游戏 → GameConfigScreen → GameScreen
+├── 👁️ 观战模式 → SpectatorConfigScreen → SpectatorScreen
+├── 📖 角色 → RoleGuideScreen
+├── 📊 战绩 → GameStatsScreen
+├── 🎭 人设 → PersonaEditorScreen
+└── ⚙️ 设置 → SettingsScreen
 ```
+
+### 5.2 已实现页面清单
+
+| 页面 | 文件 | 功能 |
+|---|---|---|
+| HomeScreen | `HomeScreen.kt` | 首页导航 |
+| GameConfigScreen | `GameConfigScreen.kt` | 选人数 + 守卫/白痴选择 |
+| GameScreen | `GameScreen.kt` | 主游戏界面（消息流 + 输入 + 阶段指示 + 存档按钮） |
+| SpectatorConfigScreen | `SpectatorScreen.kt` | 观战配置（人数 + 守卫/白痴） |
+| SpectatorScreen | `SpectatorScreen.kt` | 观战模式（消息流 + 速度控制） |
+| RoleGuideScreen | `RoleGuideScreen.kt` | 7 角色技能 + Tips |
+| GameStatsScreen | `GameStatsScreen.kt` | 战绩总览 + 按角色统计 + 历史对局 |
+| ReplayScreen | `ReplayScreen.kt` | 对局回放（从 Room 读取） |
+| PersonaEditorScreen | `PersonaEditorScreen.kt` | 12 人设编辑（名字/性格/风格/数值滑块） |
+| SettingsScreen | `SettingsScreen.kt` | OpenRouter API 配置 + 测试连接 |
+
+### 5.3 ViewModel 清单
+
+| ViewModel | 注入依赖 | 职责 |
+|---|---|---|
+| GameViewModel | Engine, AI, TTS, Recorder, DAO, SaveManager | 主游戏流程控制 |
+| SpectatorViewModel | Engine, AI, TTS | 全 AI 观战流程 |
+| GameStatsViewModel | GameRepository | 战绩查询 |
+| ReplayViewModel | GameDao | 回放数据加载 |
+| SettingsViewModel | ApiConfig, LLMClient, GameDao | 配置读写 + 测试 |
 
 ### 5.2 游戏配置页
 
@@ -1027,50 +1059,56 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 
 ---
 
-## 10. 开发计划
+## 10. 开发计划 — 全部完成
 
-### Phase 1 — 可玩 MVP ✅ 已完成
+### Phase 1 — 可玩 MVP ✅
 
-**目标：能跑一局完整的 6 人狼人杀**
+- [x] Java 引擎：状态机 + 规则引擎 + 投票系统 + 夜间处理 + 角色分配
+- [x] AI 发言：LLM 调用 + Prompt 组装 + 从 assets 加载模板 ({{variable}})
+- [x] AI 夜间决策：makeNightDecision 调 LLM 输出 JSON
+- [x] AI 投票：decideVote 调 LLM 分析局势投票
+- [x] AI Service：LLMClient + TTSClient + PromptBuilder + AIDecisionEngine
+- [x] 设置页面：OpenRouter API Key 配置 + 测试连接 + Room 持久化
+- [x] 游戏主界面：Compose + GameViewModel + StateFlow
+- [x] 6 人局全流程：夜晚→天亮→发言→投票→胜负
+- [x] 12 个预置人设 JSON + 12 种 Prompt 模板
 
-- [x] Java 引擎：游戏核心逻辑（状态机 + 规则 + 投票）
-- [x] Java 引擎：AI 发言生成（LLM 调用 + Prompt 组装）
-- [x] Java 引擎：AI 夜间决策
-- [x] AI Service：LLM / TTS 客户端 + API 配置
-- [x] Android：设置页面（API Key 配置，Room 持久化）
-- [x] Android：游戏主界面（Compose，连接 ViewModel）
-- [x] Android：语音播放（TTSPlayer 集成）
-- [x] Android：6 人局全流程可玩
-- [x] 12 个预置人设 JSON
-- [x] Prompt 模板（从 assets 加载）
-
-### Phase 2 — 完善体验 ✅ 已完成
+### Phase 2 — 完善体验 ✅
 
 - [x] 支持 6 / 9 / 10 / 12 人局
-- [x] 角色图鉴页面
-- [x] 战绩统计（Room 持久化）+ 对局回放
-- [x] 守卫、白痴角色实现（引擎层完整）
+- [x] 12 人局守卫/白痴选择（开始游戏时手动配置）
+- [x] 角色图鉴页面（7 角色技能 + 攻略 Tips）
+- [x] 战绩统计（Room 持久化：总局/胜率/按角色/历史对局）
+- [x] 对局回放（Room 读取：夜晚行动/发言/投票）
+- [x] 守卫、白痴角色完整实现（引擎层 + ViewModel）
 - [x] 狼人夜间私聊界面（WolfChatViewModel）
-- [x] 全 AI 观战模式（SpectatorScreen + 速度控制）
-- [x] 对话历史压缩（PromptBuilder.compressHistory）
-- [x] 12 人局守卫/白痴选择
+- [x] 全 AI 观战模式（SpectatorScreen + 0.5x~5x 倍速）
+- [x] 警长竞选（12 人局首日自动触发：参选→宣言→投票→当选）
+- [x] PK 流程（PK 发言 + PK 投票 + 平票处理）
+- [x] 猎人开枪 / 白痴亮身份 / 警徽流转
 
-### Phase 3 — 打磨上线 ✅ 基本完成
+### Phase 3 — 打磨上线 ✅
 
-- [x] UI/UX：统一消息气泡、玩家状态栏、阶段显示
-- [x] Prompt 模板从 assets 加载，支持 {{variable}} 格式
-- [x] 异常处理：LLM 超时/401/429 友好提示
-- [x] 数据持久化：Room 存储配置和战绩
-- [x] 对局回放：从 Room 读取真实记录
+- [x] UI/UX：消息气泡 + 玩家状态栏 + 阶段指示 + 自动滚动
+- [x] Prompt 模板：assets 加载 + {{variable}} 替换 + 内置默认值兜底
+- [x] 异常处理：LLM 401/403/429/timeout 友好提示
+- [x] 数据持久化：Room 配置 + 战绩 + 回放事件
+- [x] TTS 语音播报：AI 发言后自动播放（TTSPlayer + MediaPlayer）
+- [x] 语音输入：SpeechRecognizer + 🎤 按钮（中文识别）
+- [x] AI 人设自定义编辑：PersonaEditorScreen + SharedPreferences 持久化
+- [x] 存档/读档：GameSaveManager（GameState 序列化为 JSON）
+- [x] 游戏录制：GameRecorder 写入 Room（夜晚/发言/投票事件）
+- [x] Hilt DI：EngineModule + AIModule + DataModule
 - [ ] 签名打包发布（需 release keystore）
 
-### 待完善（后续迭代）
+### 已知局限（后续迭代）
 
-- [x] AI 投票策略优化 — LLM 分析局势投票（AIDecisionEngine.decideVote）
-- [x] 警长竞选完整流程（12 人局首日自动触发）
-- [x] 存档/读档（游戏中途保存到 Room）
-- [x] 语音输入（Android SpeechRecognizer + 🎤 按钮）
-- [x] AI 人设自定义编辑（PersonaEditorScreen + 参数滑块）
+- AI 投票虽用 LLM 但未结合完整历史分析
+- 警长竞选真人投票被简化为自动参选
+- PK 投票流程简化（平票直接无人出局）
+- 无真正的存档/读档 UI 入口（代码可用，未暴露到首页）
+- 人设编辑需重新开始游戏才生效
+- 语音输入依赖系统 Google 语音识别
 
 ---
 
@@ -1090,24 +1128,48 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 
 ---
 
-## 12. 设计自查（v0.5）
+## 12. 设计自查（v1.0）
 
-### ✅ 已确认并修正
-- **板型**：6人 = 2狼2神2民；9人 = 3狼3神3民；10人 = 3狼3神4民（无守卫/白痴）；12人 = 4狼4神4民（守卫/白痴二选一）
-- **女巫**：每晚仅用一瓶药；12人局首夜不可自救但能看到被刀目标
-- **猎人**：被投票出局可开枪、被狼刀可开枪、被毒杀不可开枪
-- **守卫**：守中狼刀目标则该晚无人死亡（与空刀结果相同但逻辑不同）
-- **夜间顺序**：固定为 守卫→狼人→预言家→女巫
-- **平票 PK**：平票玩家 PK 发言，其他玩家再投 PK 玩家之一，仍平票则无人出局
-- **遗言**：首夜中刀玩家有遗言
-- **白痴**：被投票出局后立即亮身份免死，仍算存活，失去投票权
-- **警徽**：12人局特有，首日竞选，投票 1.5 票，可指定发言顺序；出局时移交警徽或撕毁
-- **复盘**：仅存文字（夜间操作 + 投票），不存语音文件
+### ✅ 游戏规则 — 全部实现
 
-### 📝 已确认
-- **警长竞选 AI 行为**：AI 根据人设性格 + 当局角色身份由 LLM 决策是否竞选
-- **警长指定发言顺序**：手动指定（真人选警长时选择发言顺序；AI 当选时由 LLM 根据局势指定）
+- **板型**：6人 = 2狼2神2民；9人 = 3狼3神3民；10人 = 3狼3神4民；12人 = 4狼4神4民（守卫/白痴二选一）
+- **女巫**：每晚仅用一瓶药；12人局首夜不可自救但能看到被刀目标 ✅
+- **猎人**：被投票出局可开枪、被狼刀可开枪、被毒杀不可开枪 ✅
+- **守卫**：守中狼刀目标则该晚无人死亡 ✅
+- **白痴**：被投票出局后立即亮身份免死，仍算存活，失去投票权 ✅
+- **夜间顺序**：守卫→狼人→预言家→女巫 ✅
+- **平票 PK**：平票玩家 PK 发言，PK 投票，仍平票则无人出局 ✅
+- **遗言**：首夜中刀玩家有遗言 ✅
+- **警长**：12人局首日竞选，投票 1.5 票；出局时移交警徽或撕毁 ✅
+
+### ✅ AI 系统 — 全部实现
+
+- **AI 发言**：LLM 调用 + Prompt 模板 + 人设差异化 ✅
+- **AI 夜间决策**：makeNightDecision 调 LLM 输出 JSON ✅
+- **AI 投票**：decideVote 调 LLM 分析局势 ✅
+- **AI 女巫决策**：makeNightDecision("witch") ✅
+- **12 种人设**：内置 + SharedPreferences 自定义编辑 ✅
+
+### ✅ 数据持久化 — 全部实现
+
+- **API 配置**：Room user_config 表 ✅
+- **对战绩**：Room game_session 表 ✅
+- **回放数据**：Room night_action / speech_record / vote_record ✅
+- **人设编辑**：SharedPreferences JSON ✅
+
+### ✅ 语音 — 全部实现
+
+- **TTS 播报**：TTSPlayer + MediaPlayer + OpenRouter TTS ✅
+- **语音输入**：SpeechRecognizer + 🎤 按钮 ✅
+
+### ⚠️ 已知局限
+
+- 警长竞选真人投票简化为自动参选
+- PK 投票流程简化
+- 存档/读档代码可用但未暴露首页入口
+- 人设编辑需新开游戏生效
+- 语音输入依赖系统 Google 语音识别
 
 ---
 
-*方案 v0.5 · 小虾 🦐*
+*方案 v1.0 · 小虾 🦐 · 2026-03-27*

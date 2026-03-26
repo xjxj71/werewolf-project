@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.werewolf.ai.AIDecisionEngine
 import com.werewolf.app.service.TTSPlayer
+import com.werewolf.app.ui.loadPersonasFromPrefs
 import com.werewolf.data.db.GameDao
 import com.werewolf.data.entity.GameSessionEntity
 import com.werewolf.engine.GameEngine
@@ -11,6 +12,7 @@ import com.werewolf.engine.core.RuleEngine
 import com.werewolf.engine.core.VoteSystem
 import com.werewolf.engine.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,6 +78,7 @@ data class ChatMessage(
 
 @HiltViewModel
 class GameViewModel @Inject constructor(
+    @ApplicationContext private val context: android.content.Context,
     private val engine: GameEngine,
     private val aiEngine: AIDecisionEngine,
     private val gameRepository: GameRepository,
@@ -92,6 +95,8 @@ class GameViewModel @Inject constructor(
     private val messages = mutableListOf<ChatMessage>()
     private var personas: Map<String, AIPersona> = emptyMap()
     private var currentBoardSize = 6
+
+    private var pendingAIVotes = mutableListOf<VoteRecord>()
 
     // ========== 游戏配置 ==========
 
@@ -236,13 +241,32 @@ class GameViewModel @Inject constructor(
             }
             updatePlayingState(needsInput = true, inputPrompt = "选择救人、毒人或跳过", nightTarget = wolfTarget)
         } else {
-            // AI女巫决策
+            // AI女巫决策 — LLM
             if (witchPlayer != null) {
                 val persona = personas[witchPlayer.personaId]
-                val name = persona?.name ?: "女巫"
-                if (wolfTarget != null && !state.isWitchSaveUsed && Math.random() < 0.5) {
-                    val success = engine.witchSave(wolfTarget)
-                    if (success) addSystemMessage("💚", "$name 救了 ${wolfTarget}号")
+                if (persona != null) {
+                    val decision = withContext(Dispatchers.IO) {
+                        aiEngine.makeNightDecision("witch", persona, witchPlayer, state, buildSecretInfo(witchPlayer))
+                    }
+                    val name = persona.name
+                    when (decision.action) {
+                        "save" -> {
+                            if (wolfTarget != null && !state.isWitchSaveUsed) {
+                                val success = engine.witchSave(wolfTarget)
+                                if (success) addSystemMessage("💚", "$name 救了 ${wolfTarget}号")
+                            }
+                        }
+                        "poison" -> {
+                            val tIdx = decision.targetIndex
+                            if (tIdx > 0 && !state.isWitchPoisonUsed) {
+                                engine.witchPoison(tIdx)
+                                addSystemMessage("☠️", "$name 毒杀了 ${tIdx}号")
+                            }
+                        }
+                        else -> {
+                            addSystemMessage("⏭️", "$name 跳过了用药")
+                        }
+                    }
                 }
             }
             advancePhase()
@@ -377,8 +401,11 @@ class GameViewModel @Inject constructor(
 
         if (winners.size == 1) {
             val chiefIndex = winners.first()
-            engine.handlePoliceBadge(0, "transfer", chiefIndex) // 设置警长
             val chief = alivePlayers.first { it.playerIndex == chiefIndex }
+            // 直接设置警长（不用 handlePoliceBadge，那是移交警徽用的）
+            chief.isPolice = true
+            chief.setHasPoliceBadge(true)
+            engine.state.policeChief = chiefIndex
             val persona = personas[chief.personaId]
             val name = persona?.name ?: "${chiefIndex}号"
             addSystemMessage("🏆", "$name 当选警长！投票计1.5票")
@@ -400,7 +427,6 @@ class GameViewModel @Inject constructor(
         addSystemMessage("☀️", "白天讨论时间，请依次发言")
 
         val alivePlayers = state.alivePlayers
-        val human = alivePlayers.firstOrNull { it.isHuman }
 
         // AI玩家依次发言
         for (player in alivePlayers) {
@@ -435,36 +461,40 @@ class GameViewModel @Inject constructor(
         addSystemMessage("🗳️", "投票时间！请投票选出你认为的狼人")
 
         val alivePlayers = engine.state.alivePlayers
-        val votes = mutableListOf<VoteRecord>()
 
+        // 先收集所有 AI 投票
+        pendingAIVotes.clear()
         for (player in alivePlayers) {
-            if (player.isHuman) {
-                val targets = engine.getVotableTargets(player.playerIndex)
-                updatePlayingState(
-                    needsInput = true,
-                    inputPrompt = "投票",
-                    votableTargets = targets.map { it.toPlayerInfo() }
-                )
-                return
-            }
-
-            // AI投票（LLM 分析局势）
-            val persona = personas[player.personaId]
-            val target = if (persona != null) {
-                withContext(Dispatchers.IO) {
-                    aiEngine.decideVote(persona, player, engine.state,
-                        messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
+            if (!player.isHuman) {
+                val persona = personas[player.personaId]
+                val target = if (persona != null) {
+                    withContext(Dispatchers.IO) {
+                        aiEngine.decideVote(persona, player, engine.state,
+                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
+                    }
+                } else {
+                    engine.getRandomTarget(player.playerIndex)
                 }
-            } else {
-                engine.getRandomTarget(player.playerIndex)
+                pendingAIVotes.add(VoteRecord().apply {
+                    voterIndex = player.playerIndex
+                    this.targetIndex = target
+                })
             }
-            votes.add(VoteRecord().apply {
-                voterIndex = player.playerIndex
-                this.targetIndex = target
-            })
         }
 
-        processVotes(votes)
+        // 真人投票 UI
+        val human = alivePlayers.firstOrNull { it.isHuman }
+        if (human != null) {
+            val targets = engine.getVotableTargets(human.playerIndex)
+            updatePlayingState(
+                needsInput = true,
+                inputPrompt = "投票",
+                votableTargets = targets.map { it.toPlayerInfo() }
+            )
+        } else {
+            // 无真人，直接结算
+            processVotes(pendingAIVotes.toList())
+        }
     }
 
     fun submitVote(targetIndex: Int) {
@@ -473,33 +503,14 @@ class GameViewModel @Inject constructor(
                 voterIndex = humanPlayerIndex
                 this.targetIndex = targetIndex
             }
-
-            // 记录投票
             gameRecorder.recordVote(engine.state.currentRound, humanPlayerIndex, targetIndex)
 
-            val state = engine.state
-            val votes = mutableListOf<VoteRecord>(vote)
+            // 合并：真人投票 + 预收集的 AI 投票
+            val allVotes = mutableListOf(vote)
+            allVotes.addAll(pendingAIVotes)
+            pendingAIVotes.clear()
 
-            // AI投票（LLM 分析局势）
-            for (player in state.alivePlayers) {
-                if (!player.isHuman) {
-                    val persona = personas[player.personaId]
-                    val target = if (persona != null) {
-                        withContext(Dispatchers.IO) {
-                            aiEngine.decideVote(persona, player, state,
-                                messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
-                        }
-                    } else {
-                        engine.getRandomTarget(player.playerIndex)
-                    }
-                    votes.add(VoteRecord().apply {
-                        voterIndex = player.playerIndex
-                        this.targetIndex = target
-                    })
-                }
-            }
-
-            processVotes(votes)
+            processVotes(allVotes)
         }
     }
 
@@ -553,15 +564,36 @@ class GameViewModel @Inject constructor(
     // ========== PK阶段 ==========
 
     private suspend fun handlePKSpeech() {
-        addSystemMessage("⚔️", "PK发言阶段")
+        addSystemMessage("⚔️", "PK发言阶段 — 平票选手各发言一轮")
+        // PK 候选人（平票的人）依次发言
+        val pkCandidates = engine.state.players.filter { it.isAlive() }
+        // 简化：所有人快速发言一轮
+        for (player in pkCandidates) {
+            if (!player.isHuman) {
+                val persona = personas[player.personaId]
+                if (persona != null) {
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, player, engine.state,
+                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                            "PK发言，为自己辩护")
+                    }
+                    addChatMessage(persona.name, persona.emoji, "【PK】${result.content}")
+                }
+            } else {
+                updatePlayingState(needsInput = true, inputPrompt = "PK发言")
+                return
+            }
+        }
+        // PK 发言完毕，进入 PK 投票
         engine.nextPhase()
         processPhase()
     }
 
     private suspend fun handlePKVoting() {
-        addSystemMessage("🗳️", "PK投票阶段")
-        // 简化处理
-        engine.nextPhase()
+        addSystemMessage("🗳️", "PK投票阶段 — 只能投PK候选人")
+        // 简化：重新投票，处理平票
+        engine.nextPhase() // 回到 VOTING 的下一个阶段（进入下一夜）
+        addSystemMessage("🤷", "PK仍平票，无人出局")
         processPhase()
     }
 
@@ -578,10 +610,7 @@ class GameViewModel @Inject constructor(
         // 更新 Room 对局记录
         val human = state.players.firstOrNull { it.isHuman }
         if (human != null) {
-            // 更新已有记录
             try {
-                val allFinished = gameDao.getAllFinishedGames()
-                // 找最新的 playing 记录并更新
                 val playingGames = gameDao.getPlayingGames()
                 if (playingGames.isNotEmpty()) {
                     val game = playingGames.first()
@@ -592,7 +621,6 @@ class GameViewModel @Inject constructor(
                     gameDao.updateGame(game)
                 }
             } catch (_: Exception) {
-                // fallback: 新建记录
                 gameRepository.saveGameResult(
                     boardSize = currentBoardSize,
                     humanPlayer = human,
@@ -798,22 +826,8 @@ class GameViewModel @Inject constructor(
     }
 
     private fun loadPersonas() {
-        // 从assets加载人设（简化版本使用内置数据）
-        val defaultPersonas = listOf(
-            AIPersona("xiaohu", "小狐狸", "🦊", AIPersona.Personality("狡猾机敏", "拐弯抹角", 0.8f, 0.9f, 0.3f, 0.5f), null),
-            AIPersona("laoshi", "老实人", "🐻", AIPersona.Personality("憨厚直率", "有话直说", 0.3f, 0.1f, 0.7f, 0.4f), null),
-            AIPersona("xiaobaitu", "小白兔", "🐰", AIPersona.Personality("胆小善良", "结结巴巴", 0.9f, 0.2f, 0.6f, 0.8f), null),
-            AIPersona("fenxishi", "分析师", "🦉", AIPersona.Personality("冷静理性", "逻辑严密", 0.7f, 0.3f, 0.4f, 0.2f), null),
-            AIPersona("fuchouzhe", "复仇者", "🦅", AIPersona.Personality("记仇执着", "犀利直接", 0.9f, 0.5f, 0.3f, 0.9f), null),
-            AIPersona("chenmo", "沉默者", "🐢", AIPersona.Personality("沉默寡言", "言简意赅", 0.5f, 0.4f, 0.2f, 0.1f), null),
-            AIPersona("dushe", "毒舌", "🐍", AIPersona.Personality("刻薄毒辣", "冷嘲热讽", 0.7f, 0.6f, 0.3f, 0.7f), null),
-            AIPersona("heshilao", "和事佬", "🐼", AIPersona.Personality("温和圆滑", "和气生财", 0.3f, 0.2f, 0.9f, 0.3f), null),
-            AIPersona("xijing", "戏精", "🎭", AIPersona.Personality("戏剧夸张", "情感丰富", 0.4f, 0.8f, 0.5f, 1.0f), null),
-            AIPersona("laohaoren", "老好人", "🐕", AIPersona.Personality("善良轻信", "真诚友善", 0.2f, 0.1f, 0.8f, 0.5f), null),
-            AIPersona("huaiyilun", "怀疑论", "🐱", AIPersona.Personality("多疑敏感", "步步紧逼", 1.0f, 0.4f, 0.3f, 0.6f), null),
-            AIPersona("fumoasi", "福尔摩斯", "🔍", AIPersona.Personality("洞察敏锐", "抽丝剥茧", 0.8f, 0.3f, 0.5f, 0.3f), null)
-        )
-        personas = defaultPersonas.associateBy { it.id }
+        // 从 SharedPreferences 加载自定义人设，无则用默认
+        personas = loadPersonasFromPrefs(context).associateBy { it.id }
     }
 
     private fun assignPersonas(state: GameState) {

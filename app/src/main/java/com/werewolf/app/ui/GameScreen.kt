@@ -293,14 +293,21 @@ private fun WitchActionPanel(
 ) {
     val human = state.players.firstOrNull { it.isHuman }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 被刀目标显示
+        val wolfTarget = state.nightTarget
+        if (wolfTarget != null) {
+            Text("👁️ 今晚被刀的是 ${wolfTarget}号", fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+        }
+
         // 救人按钮
         Button(
             onClick = {
-                val target = state.players.firstOrNull { !it.isAlive && it.diedReason == "killed" }
-                if (target != null) {
-                    viewModel.onHumanWitchSave(target.index)
+                if (wolfTarget != null) {
+                    viewModel.onHumanWitchSave(wolfTarget)
                 }
             },
+            enabled = wolfTarget != null,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("💚 救人")

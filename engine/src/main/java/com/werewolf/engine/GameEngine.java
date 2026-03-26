@@ -67,9 +67,12 @@ public class GameEngine {
         }
         state.setPlayers(players);
 
-        // 确定夜晚起始阶段
+        // 初始化状态机，停在 WOLF_NIGHT（不做 skipAndAdvance，那是阶段结束后的推进逻辑）
         this.stateMachine = new GameStateMachine(state);
-        stateMachine.skipAndAdvance();
+        // 6人局无守卫时跳过GUARD_NIGHT，否则从GUARD_NIGHT开始
+        if (stateMachine.shouldSkipCurrentPhase()) {
+            stateMachine.nextPhase();
+        }
 
         return state;
     }

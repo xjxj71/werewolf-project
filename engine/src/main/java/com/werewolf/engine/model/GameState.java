@@ -133,10 +133,16 @@ public class GameState {
      * 狼人数量 >= 好人数量 → 狼人胜利
      */
     public boolean isGameOver() {
-        return winner != null || checkGameOver();
+        if (winner != null) return true;
+        String result = checkGameOver();
+        if (result != null) {
+            this.winner = result;
+            return true;
+        }
+        return false;
     }
 
-    private boolean checkGameOver() {
+    private String checkGameOver() {
         long aliveWolves = players.stream()
                 .filter(p -> p.isAlive() && "wolf".equals(p.getCamp()))
                 .count();
@@ -144,7 +150,9 @@ public class GameState {
                 .filter(p -> p.isAlive() && "good".equals(p.getCamp()))
                 .count();
 
-        return aliveWolves == 0 || aliveWolves >= aliveGoodGuys;
+        if (aliveWolves == 0) return "good";
+        if (aliveWolves >= aliveGoodGuys) return "wolf";
+        return null;
     }
 
     // ========== Getters & Setters ==========

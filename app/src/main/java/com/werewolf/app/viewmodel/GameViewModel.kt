@@ -206,16 +206,27 @@ class GameViewModel @Inject constructor(
 
         val state = engine.state
         val human = state.players.firstOrNull { it.isHuman }
+        val wolfTarget = state.wolfKillTarget
+        val witchPlayer = state.players.firstOrNull { it.role == Role.WITCH && it.isAlive() }
 
         if (human != null && human.role == Role.WITCH) {
-            // 告知女巫被刀目标
-            val wolfTarget = state.wolfKillTarget
+            // 真人是女巫
             if (wolfTarget != null) {
                 addSystemMessage("👁️", "今晚被刀的是 ${wolfTarget}号")
+            } else {
+                addSystemMessage("👁️", "今晚无人被刀")
             }
-            updatePlayingState(needsInput = true, inputPrompt = "选择救人、毒人或跳过")
+            updatePlayingState(needsInput = true, inputPrompt = "选择救人、毒人或跳过", nightTarget = wolfTarget)
         } else {
             // AI女巫决策
+            if (witchPlayer != null) {
+                val persona = personas[witchPlayer.personaId]
+                val name = persona?.name ?: "女巫"
+                if (wolfTarget != null && !state.isWitchSaveUsed && Math.random() < 0.5) {
+                    val success = engine.witchSave(wolfTarget)
+                    if (success) addSystemMessage("💚", "$name 救了 ${wolfTarget}号")
+                }
+            }
             advancePhase()
         }
     }
@@ -504,6 +515,26 @@ class GameViewModel @Inject constructor(
             val emoji = persona?.emoji ?: "👤"
             addChatMessage(name, emoji, content, isMe = true)
             updatePlayingState(needsInput = false)
+
+            // 真人发言完，继续让剩余 AI 发言
+            val alivePlayers = engine.state.alivePlayers
+            val humanIdx = alivePlayers.indexOfFirst { it.isHuman }
+            val remaining = if (humanIdx >= 0) alivePlayers.subList(humanIdx + 1, alivePlayers.size) else emptyList()
+
+            for (player in remaining) {
+                val p = personas[player.personaId]
+                if (p != null) {
+                    updatePlayingState(isProcessing = true)
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(p, player, engine.state,
+                            messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                            buildSecretInfo(player))
+                    }
+                    addChatMessage(p.name, p.emoji, result.content)
+                }
+            }
+
+            // 所有发言完毕，进入投票
             engine.advancePhase()
             processPhase()
         }
@@ -547,7 +578,9 @@ class GameViewModel @Inject constructor(
         inputPrompt: String = "",
         isProcessing: Boolean = false,
         votableTargets: List<PlayerInfo> = emptyList(),
-        deadThisRound: List<PlayerInfo> = emptyList()
+        deadThisRound: List<PlayerInfo> = emptyList(),
+        nightTarget: Int? = null,
+        seerResult: String? = null
     ) {
         val state = engine.state ?: return
         val human = state.players.firstOrNull { it.isHuman }
@@ -559,6 +592,8 @@ class GameViewModel @Inject constructor(
             humanRole = human?.role,
             humanIndex = humanPlayerIndex,
             winner = state.winner,
+            nightTarget = nightTarget,
+            seerResult = seerResult,
             needsInput = needsInput,
             inputPrompt = inputPrompt,
             isProcessing = isProcessing,

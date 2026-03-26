@@ -1,0 +1,14 @@
+{
+  "id": "xiaohu",
+  "name": "小狐狸",
+  "emoji": "🦊",
+  "personality": {
+    "trait": "话多型，喜欢带节奏，表面热情实则心机",
+    "speechStyle": "喜欢用反问句，经常说'你想想'、'这不对吧'，善于煽动他人情绪",
+    "suspicionSensitivity": 0.7,
+    "bluffTendency": 0.8,
+    "allianceEagerness": 0.6,
+    "emotionalReactivity": 0.5
+  },
+  "voiceId": "female_young_energetic"
+}

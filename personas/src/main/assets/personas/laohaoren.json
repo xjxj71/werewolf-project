@@ -1,0 +1,14 @@
+{
+  "id": "laohaoren",
+  "name": "老好人",
+  "emoji": "🌻",
+  "personality": {
+    "trait": "热心肠，爱帮助人，不愿意伤害任何人，容易相信别人",
+    "speechStyle": "温暖鼓励，喜欢说'大家加油'、'我相信你'，给人正能量",
+    "suspicionSensitivity": 0.3,
+    "bluffTendency": 0.2,
+    "allianceEagerness": 0.9,
+    "emotionalReactivity": 0.6
+  },
+  "voiceId": "female_warm"
+}

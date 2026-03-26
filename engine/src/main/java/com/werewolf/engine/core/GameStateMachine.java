@@ -182,6 +182,13 @@ public class GameStateMachine {
      * @return 最终到达的阶段
      */
     public Phase skipAndAdvance() {
+        // 1. 跳过当前不需要执行的阶段（如没有守卫时跳过GUARD_NIGHT）
+        while (shouldSkipCurrentPhase()) {
+            nextPhase();
+        }
+        // 2. 推进到下一阶段（当前阶段已处理完毕）
+        nextPhase();
+        // 3. 如果推进后的阶段也需要跳过，继续跳过
         while (shouldSkipCurrentPhase()) {
             nextPhase();
         }

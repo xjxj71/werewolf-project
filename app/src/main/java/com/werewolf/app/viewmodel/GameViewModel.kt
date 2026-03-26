@@ -74,7 +74,8 @@ data class ChatMessage(
 @HiltViewModel
 class GameViewModel @Inject constructor(
     private val engine: GameEngine,
-    private val aiEngine: AIDecisionEngine
+    private val aiEngine: AIDecisionEngine,
+    private val gameRepository: GameRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<GameUiState>(GameUiState.Idle)
@@ -83,6 +84,7 @@ class GameViewModel @Inject constructor(
     private val humanPlayerIndex = 1 // 真人固定为1号
     private val messages = mutableListOf<ChatMessage>()
     private var personas: Map<String, AIPersona> = emptyMap()
+    private var currentBoardSize = 6
 
     // ========== 游戏配置 ==========
 
@@ -95,6 +97,7 @@ class GameViewModel @Inject constructor(
     fun startGame(boardSize: Int, hasGuard: Boolean = true) {
         viewModelScope.launch {
             _uiState.value = GameUiState.Configuring(selectedBoard = boardSize, hasGuard = hasGuard)
+            currentBoardSize = boardSize
 
             val config = when (boardSize) {
                 6 -> BoardConfig.create6Player()
@@ -420,11 +423,22 @@ class GameViewModel @Inject constructor(
         val winnerText = if (state.winner == "wolf") "🐺 狼人胜利！" else "😇 好人胜利！"
         addSystemMessage("🏆", winnerText)
 
+        // 保存对战记录
+        val human = state.players.firstOrNull { it.isHuman }
+        if (human != null) {
+            gameRepository.saveGameResult(
+                boardSize = currentBoardSize,
+                humanPlayer = human,
+                winner = state.winner ?: "good",
+                rounds = state.currentRound
+            )
+        }
+
         _uiState.value = GameUiState.GameOver(
             winner = winnerText,
             players = state.players.map { it.toPlayerInfo() },
             messages = messages.toList(),
-            humanRole = state.players.firstOrNull { it.isHuman }?.role
+            humanRole = human?.role
         )
     }
 

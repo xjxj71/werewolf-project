@@ -78,8 +78,9 @@ fun GameConfigScreen(
 
             if (selectedBoard == 12) {
                 Spacer(modifier = Modifier.height(16.dp))
+                Text("第 4 神职", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("第 4 神职：")
                     FilterChip(
                         selected = hasGuard,
                         onClick = { hasGuard = true },

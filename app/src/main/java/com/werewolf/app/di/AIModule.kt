@@ -1,9 +1,11 @@
 package com.werewolf.app.di
 
+import android.content.Context
 import com.werewolf.ai.*
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
@@ -25,7 +27,22 @@ object AIModule {
 
     @Provides
     @Singleton
-    fun providePromptBuilder(): PromptBuilder = PromptBuilder()
+    fun providePromptBuilder(@ApplicationContext context: Context): PromptBuilder {
+        val pb = PromptBuilder()
+        val templateNames = listOf(
+            "speech_generation", "night_wolf", "night_seer",
+            "night_witch", "night_guard", "police_election"
+        )
+        for (name in templateNames) {
+            try {
+                val stream = context.assets.open("prompts/$name.md")
+                pb.loadFromStream(name, stream)
+            } catch (_: Exception) {
+                // 模板不存在时 PromptBuilder 内置默认值
+            }
+        }
+        return pb
+    }
 
     @Provides
     @Singleton

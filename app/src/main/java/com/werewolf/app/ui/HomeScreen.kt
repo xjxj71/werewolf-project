@@ -37,7 +37,7 @@ fun HomeScreen(navController: NavController) {
         Spacer(modifier = Modifier.height(16.dp))
 
         OutlinedButton(
-            onClick = { navController.navigate("spectator") },
+            onClick = { navController.navigate("spectator_config") },
             modifier = Modifier.fillMaxWidth().height(56.dp)
         ) {
             Text("👁️ 观战模式", fontSize = 20.sp)

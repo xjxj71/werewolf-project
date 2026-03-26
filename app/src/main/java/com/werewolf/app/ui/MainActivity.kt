@@ -22,10 +22,11 @@ class MainActivity : ComponentActivity() {
                     composable("settings") { SettingsScreen(navController) }
                     composable("game_config") { GameConfigScreen(navController) }
                     composable("game") { GameScreen(navController) }
-                    composable("spectator") { SpectatorScreen(navController) }
-                    composable("spectator/{boardSize}") { backStack ->
+                    composable("spectator_config") { SpectatorConfigScreen(navController) }
+                    composable("spectator/{boardSize}/{hasGuard}") { backStack ->
                         val boardSize = backStack.arguments?.getString("boardSize")?.toIntOrNull() ?: 6
-                        SpectatorScreen(navController, boardSize = boardSize)
+                        val hasGuard = backStack.arguments?.getString("hasGuard")?.toBoolean() ?: true
+                        SpectatorScreen(navController, boardSize = boardSize, hasGuard = hasGuard)
                     }
                     composable("role_guide") { RoleGuideScreen(navController) }
                     composable("game_stats") { GameStatsScreen(navController) }

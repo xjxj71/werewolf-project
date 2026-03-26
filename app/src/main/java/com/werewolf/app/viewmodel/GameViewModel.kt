@@ -3,6 +3,9 @@ package com.werewolf.app.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.werewolf.ai.AIDecisionEngine
+import com.werewolf.app.service.TTSPlayer
+import com.werewolf.data.db.GameDao
+import com.werewolf.data.entity.GameSessionEntity
 import com.werewolf.engine.GameEngine
 import com.werewolf.engine.core.RuleEngine
 import com.werewolf.engine.core.VoteSystem
@@ -75,7 +78,10 @@ data class ChatMessage(
 class GameViewModel @Inject constructor(
     private val engine: GameEngine,
     private val aiEngine: AIDecisionEngine,
-    private val gameRepository: GameRepository
+    private val gameRepository: GameRepository,
+    private val ttsPlayer: TTSPlayer,
+    private val gameRecorder: GameRecorder,
+    private val gameDao: GameDao
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<GameUiState>(GameUiState.Idle)
@@ -121,6 +127,17 @@ class GameViewModel @Inject constructor(
 
             // 分配AI人设
             assignPersonas(state)
+
+            // 创建对局记录（Room）并开始录制
+            val gameEntity = GameSessionEntity().apply {
+                boardType = "$boardSize"
+                humanPlayerId = human.playerIndex
+                humanRole = human.role.name
+                status = "playing"
+                createdAt = System.currentTimeMillis()
+            }
+            val gameId = gameDao.insertGame(gameEntity)
+            gameRecorder.startRecording(gameId)
 
             // 开始第一个夜晚
             processPhase()
@@ -269,6 +286,8 @@ class GameViewModel @Inject constructor(
                             "你已死亡，发表遗言")
                     }
                     addChatMessage(persona.name, persona.emoji, result.content)
+                    // 语音播报
+                    playTTS(result.content, persona.voiceId)
                 }
             }
         }
@@ -302,6 +321,8 @@ class GameViewModel @Inject constructor(
                         buildSecretInfo(player))
                 }
                 addChatMessage(persona.name, persona.emoji, result.content)
+                // 语音播报
+                playTTS(result.content, persona.voiceId)
             }
         }
 
@@ -346,6 +367,9 @@ class GameViewModel @Inject constructor(
                 voterIndex = humanPlayerIndex
                 this.targetIndex = targetIndex
             }
+
+            // 记录投票
+            gameRecorder.recordVote(engine.state.currentRound, humanPlayerIndex, targetIndex)
 
             val state = engine.state
             val votes = mutableListOf<VoteRecord>(vote)
@@ -434,15 +458,34 @@ class GameViewModel @Inject constructor(
         val winnerText = if (state.winner == "wolf") "🐺 狼人胜利！" else "😇 好人胜利！"
         addSystemMessage("🏆", winnerText)
 
-        // 保存对战记录
+        // 停止录制
+        gameRecorder.stopRecording()
+
+        // 更新 Room 对局记录
         val human = state.players.firstOrNull { it.isHuman }
         if (human != null) {
-            gameRepository.saveGameResult(
-                boardSize = currentBoardSize,
-                humanPlayer = human,
-                winner = state.winner ?: "good",
-                rounds = state.currentRound
-            )
+            // 更新已有记录
+            try {
+                val allFinished = gameDao.getAllFinishedGames()
+                // 找最新的 playing 记录并更新
+                val playingGames = gameDao.getPlayingGames()
+                if (playingGames.isNotEmpty()) {
+                    val game = playingGames.first()
+                    game.status = "finished"
+                    game.winnerCamp = state.winner ?: "good"
+                    game.roundsPlayed = state.currentRound
+                    game.finishedAt = System.currentTimeMillis()
+                    gameDao.updateGame(game)
+                }
+            } catch (_: Exception) {
+                // fallback: 新建记录
+                gameRepository.saveGameResult(
+                    boardSize = currentBoardSize,
+                    humanPlayer = human,
+                    winner = state.winner ?: "good",
+                    rounds = state.currentRound
+                )
+            }
         }
 
         _uiState.value = GameUiState.GameOver(
@@ -459,6 +502,7 @@ class GameViewModel @Inject constructor(
         viewModelScope.launch {
             engine.wolfKill(targetIndex)
             addSystemMessage("🔪", "你刀杀了 ${targetIndex}号")
+            gameRecorder.recordNightAction(engine.state.currentRound, "wolf", humanPlayerIndex, targetIndex, "kill", null)
             advancePhase()
         }
     }
@@ -467,6 +511,7 @@ class GameViewModel @Inject constructor(
         viewModelScope.launch {
             engine.guardProtect(targetIndex)
             addSystemMessage("🛡️", "你守护了 ${targetIndex}号")
+            gameRecorder.recordNightAction(engine.state.currentRound, "guard", humanPlayerIndex, targetIndex, "protect", null)
             advancePhase()
         }
     }
@@ -476,6 +521,7 @@ class GameViewModel @Inject constructor(
             val result = engine.seerCheck(targetIndex)
             val resultText = if (result == "wolf") "🐺 狼人" else "😇 好人"
             addSystemMessage("🔍", "${targetIndex}号 是 $resultText")
+            gameRecorder.recordNightAction(engine.state.currentRound, "seer", humanPlayerIndex, targetIndex, "check", result)
             advancePhase()
         }
     }
@@ -485,6 +531,7 @@ class GameViewModel @Inject constructor(
             val success = engine.witchSave(targetIndex)
             if (success) {
                 addSystemMessage("💚", "你救了 ${targetIndex}号")
+                gameRecorder.recordNightAction(engine.state.currentRound, "witch", humanPlayerIndex, targetIndex, "save", "success")
             } else {
                 addSystemMessage("❌", "无法救人")
             }
@@ -496,6 +543,7 @@ class GameViewModel @Inject constructor(
         viewModelScope.launch {
             engine.witchPoison(targetIndex)
             addSystemMessage("☠️", "你毒杀了 ${targetIndex}号")
+            gameRecorder.recordNightAction(engine.state.currentRound, "witch", humanPlayerIndex, targetIndex, "poison", null)
             advancePhase()
         }
     }
@@ -514,6 +562,8 @@ class GameViewModel @Inject constructor(
             val name = persona?.name ?: "你"
             val emoji = persona?.emoji ?: "👤"
             addChatMessage(name, emoji, content, isMe = true)
+            // 记录发言
+            gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, content, human.personaId, false)
             updatePlayingState(needsInput = false)
 
             // 真人发言完，继续让剩余 AI 发言
@@ -531,6 +581,7 @@ class GameViewModel @Inject constructor(
                             buildSecretInfo(player))
                     }
                     addChatMessage(p.name, p.emoji, result.content)
+                    playTTS(result.content, p.voiceId)
                 }
             }
 
@@ -600,6 +651,13 @@ class GameViewModel @Inject constructor(
             votableTargets = votableTargets,
             deadThisRound = deadThisRound
         )
+    }
+
+    /**
+     * 异步播放 TTS 语音（不阻塞游戏流程）
+     */
+    private fun playTTS(text: String, voiceId: String?) {
+        ttsPlayer.speakAsync(text, voiceId ?: "default") { /* 播放完成，无需处理 */ }
     }
 
     private fun buildSecretInfo(player: Player): String {

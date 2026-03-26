@@ -3,6 +3,7 @@ package com.werewolf.app.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.werewolf.ai.AIDecisionEngine
+import com.werewolf.app.service.TTSPlayer
 import com.werewolf.engine.GameEngine
 import com.werewolf.engine.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,7 +23,8 @@ import javax.inject.Inject
 @HiltViewModel
 class SpectatorViewModel @Inject constructor(
     private val engine: GameEngine,
-    private val aiEngine: AIDecisionEngine
+    private val aiEngine: AIDecisionEngine,
+    private val ttsPlayer: TTSPlayer
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<SpectatorUiState>(SpectatorUiState.Idle)
@@ -195,6 +197,8 @@ class SpectatorViewModel @Inject constructor(
                         "你已死亡，发表遗言")
                 }
                 addChat(name, persona.emoji, result.content)
+                // 语音播报
+                ttsPlayer.speakAsync(result.content, persona.voiceId)
                 delay((800 / speedMultiplier).toLong())
             }
         }
@@ -216,6 +220,8 @@ class SpectatorViewModel @Inject constructor(
                         buildSecretInfo(player))
                 }
                 addChat(persona.name, persona.emoji, result.content)
+                // 语音播报
+                ttsPlayer.speakAsync(result.content, persona.voiceId)
                 updateState(isProcessing = false)
                 delay((600 / speedMultiplier).toLong())
             }

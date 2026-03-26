@@ -24,12 +24,16 @@ import com.werewolf.app.viewmodel.*
 fun SpectatorScreen(
     navController: NavController,
     boardSize: Int = 6,
+    hasGuard: Boolean = true,
     viewModel: SpectatorViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
+    // 如果是 Idle 状态且传了 boardSize，直接开始
     LaunchedEffect(Unit) {
-        viewModel.startSpectating(boardSize)
+        if (uiState is SpectatorUiState.Idle) {
+            viewModel.startSpectating(boardSize, hasGuard)
+        }
     }
 
     Scaffold(
@@ -42,7 +46,6 @@ fun SpectatorScreen(
                     }
                 },
                 actions = {
-                    // 速度控制
                     var expanded by remember { mutableStateOf(false) }
                     Box {
                         TextButton(onClick = { expanded = true }) { Text("⏩ 速度") }
@@ -73,12 +76,91 @@ fun SpectatorScreen(
     }
 }
 
+/**
+ * 观战模式配置页面
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SpectatorConfigScreen(
+    navController: NavController,
+    viewModel: SpectatorViewModel = hiltViewModel()
+) {
+    var selectedBoard by remember { mutableStateOf(6) }
+    var hasGuard by remember { mutableStateOf(true) }
+
+    val boards = listOf(6, 9, 10, 12)
+    val boardDesc = mapOf(
+        6 to "2狼 预言家+女巫 2民",
+        9 to "3狼 预言家+女巫+猎人 3民",
+        10 to "3狼 预言家+女巫+猎人 4民",
+        12 to "4狼 预言家+女巫+猎人+(守卫/白痴) 4民"
+    )
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("👁️ 观战配置") },
+                navigationIcon = {
+                    IconButton(onClick = { navController.popBackStack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("玩家人数", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(16.dp))
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                boards.forEach { board ->
+                    FilterChip(
+                        selected = selectedBoard == board,
+                        onClick = { selectedBoard = board },
+                        label = { Text("${board}人", fontSize = 18.sp) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+            Text("当前板型：${selectedBoard}人局", fontWeight = FontWeight.Bold)
+            Text(boardDesc[selectedBoard] ?: "", style = MaterialTheme.typography.bodyMedium)
+
+            if (selectedBoard == 12) {
+                Spacer(Modifier.height(16.dp))
+                Text("第 4 神职", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(selected = hasGuard, onClick = { hasGuard = true }, label = { Text("🛡️ 守卫") })
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(selected = !hasGuard, onClick = { hasGuard = false }, label = { Text("🤡 白痴") })
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = {
+                    viewModel.startSpectating(selectedBoard, hasGuard)
+                    navController.navigate("spectator/${selectedBoard}/${hasGuard}") {
+                        popUpTo("home")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(56.dp)
+            ) {
+                Text("👁️ 开始观战", fontSize = 20.sp)
+            }
+        }
+    }
+}
+
 @Composable
 private fun SpectatorContent(state: SpectatorUiState.Watching, modifier: Modifier = Modifier) {
     val listState = rememberLazyListState()
 
     Column(modifier = modifier.fillMaxSize()) {
-        // 阶段 & 玩家状态
         Text(
             "第${state.round}轮 · ${state.phase.displayName()}",
             modifier = Modifier.padding(8.dp),
@@ -102,7 +184,6 @@ private fun SpectatorContent(state: SpectatorUiState.Watching, modifier: Modifie
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-        // 消息流
         LazyColumn(
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             state = listState

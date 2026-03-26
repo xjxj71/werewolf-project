@@ -17,6 +17,7 @@ public class ApiConfig {
 
     private int maxTokens = 500;
     private float temperature = 0.8f;
+    private boolean testPassed = false;
 
     public ApiConfig() {}
 
@@ -60,5 +61,18 @@ public class ApiConfig {
         return ttsModelId != null && !ttsModelId.isEmpty()
             && ttsApiUrl != null && !ttsApiUrl.isEmpty()
             && ttsApiKey != null && !ttsApiKey.isEmpty();
+    }
+
+    /**
+     * LLM 测试是否通过
+     */
+    public boolean isTestPassed() { return testPassed; }
+    public void setTestPassed(boolean testPassed) { this.testPassed = testPassed; }
+
+    /**
+     * LLM 是否可以用于游戏（配置完整 + 测试通过）
+     */
+    public boolean isReady() {
+        return isValid() && testPassed;
     }
 }

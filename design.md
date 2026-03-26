@@ -28,6 +28,7 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 - **纯单机**：无联网对战、无排行榜、无账号系统
 - **唯一联网点**：调用大模型 API（OpenRouter / mimo-v2-pro）和 TTS API
 - 用户在设置中自行配置 OpenRouter API Key
+- **前置条件**：必须在设置中配置 API Key 并测试通过，才能开始游戏/观战
 - 所有数据存储在本地 Room 数据库
 
 ---
@@ -1068,7 +1069,8 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - [x] AI 夜间决策：makeNightDecision 调 LLM 输出 JSON
 - [x] AI 投票：decideVote 调 LLM 分析局势投票
 - [x] AI Service：LLMClient + TTSClient + PromptBuilder + AIDecisionEngine
-- [x] 设置页面：OpenRouter API Key 配置 + 测试连接 + Room 持久化
+- [x] 设置页面：OpenRouter API Key 配置 + 测试连接 + Room 持久化 + LLM 就绪状态追踪
+- [x] LLM 准入检查：未配置/未测试通过时，点击开始游戏/观战弹窗引导去设置
 - [x] 游戏主界面：Compose + GameViewModel + StateFlow
 - [x] 6 人局全流程：夜晚→天亮→发言→投票→胜负
 - [x] 12 个预置人设 JSON + 12 种 Prompt 模板

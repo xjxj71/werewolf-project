@@ -83,10 +83,12 @@ fun SpectatorScreen(
 @Composable
 fun SpectatorConfigScreen(
     navController: NavController,
-    viewModel: SpectatorViewModel = hiltViewModel()
+    viewModel: SpectatorViewModel = hiltViewModel(),
+    checkVM: GameConfigCheckViewModel = hiltViewModel()
 ) {
     var selectedBoard by remember { mutableStateOf(6) }
     var hasGuard by remember { mutableStateOf(true) }
+    var showLLMDialog by remember { mutableStateOf(false) }
 
     val boards = listOf(6, 9, 10, 12)
     val boardDesc = mapOf(
@@ -143,15 +145,44 @@ fun SpectatorConfigScreen(
             Spacer(Modifier.weight(1f))
             Button(
                 onClick = {
-                    viewModel.startSpectating(selectedBoard, hasGuard)
-                    navController.navigate("spectator/${selectedBoard}/${hasGuard}") {
-                        popUpTo("home")
+                    if (checkVM.apiConfig.isReady()) {
+                        viewModel.startSpectating(selectedBoard, hasGuard)
+                        navController.navigate("spectator/${selectedBoard}/${hasGuard}") {
+                            popUpTo("home")
+                        }
+                    } else {
+                        showLLMDialog = true
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Text("👁️ 开始观战", fontSize = 20.sp)
             }
+        }
+
+        // LLM 未就绪提示
+        if (showLLMDialog) {
+            AlertDialog(
+                onDismissRequest = { showLLMDialog = false },
+                title = { Text("⚠️ 需要配置大模型") },
+                text = {
+                    Text(
+                        if (!checkVM.apiConfig.isValid())
+                            "请先在设置中填写 API Key，测试通过后才能观战。"
+                        else
+                            "API 已配置但未测试通过，请在设置中点击「测试连接」。"
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showLLMDialog = false
+                        navController.navigate("settings") { popUpTo("home") }
+                    }) { Text("去设置") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLLMDialog = false }) { Text("取消") }
+                }
+            )
         }
     }
 }

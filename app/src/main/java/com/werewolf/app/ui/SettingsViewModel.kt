@@ -110,6 +110,7 @@ class SettingsViewModel @Inject constructor(
                 _config.value = _config.value.copy(
                     testResult = TestResult.Success(response.take(100))
                 )
+                apiConfig.setTestPassed(true)
             } catch (e: Exception) {
                 e.printStackTrace()
                 val errMsg = e.message ?: e.toString()

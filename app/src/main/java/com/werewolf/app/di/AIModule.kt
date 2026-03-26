@@ -21,6 +21,10 @@ object AIModule {
 
     @Provides
     @Singleton
+    fun provideTTSClient(apiConfig: ApiConfig): TTSClient = TTSClient(apiConfig)
+
+    @Provides
+    @Singleton
     fun providePromptBuilder(): PromptBuilder = PromptBuilder()
 
     @Provides

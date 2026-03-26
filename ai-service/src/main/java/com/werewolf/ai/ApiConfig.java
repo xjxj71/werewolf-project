@@ -1,19 +1,24 @@
 package com.werewolf.ai;
 
+/**
+ * API 配置
+ * 默认接入 OpenRouter，使用 mimo-v2-pro 做 LLM
+ */
 public class ApiConfig {
-    private String llmModelId;
-    private String llmApiUrl;
-    private String llmApiKey;
-    private String ttsModelId;
-    private String ttsApiUrl;
-    private String ttsApiKey;
-    private int maxTokens;
-    private float temperature;
+    // LLM 默认值 — OpenRouter
+    private String llmModelId = "xiaomi/mimo-v2-pro";
+    private String llmApiUrl = "https://openrouter.ai/api/v1/chat/completions";
+    private String llmApiKey = "";
 
-    public ApiConfig() {
-        this.maxTokens = 500;
-        this.temperature = 0.8f;
-    }
+    // TTS 默认值（可选，不填则纯文字模式）
+    private String ttsModelId = "mimo-v2-tts";
+    private String ttsApiUrl = "";
+    private String ttsApiKey = "";
+
+    private int maxTokens = 500;
+    private float temperature = 0.8f;
+
+    public ApiConfig() {}
 
     public String getLlmModelId() { return llmModelId; }
     public void setLlmModelId(String llmModelId) { this.llmModelId = llmModelId; }
@@ -39,9 +44,21 @@ public class ApiConfig {
     public float getTemperature() { return temperature; }
     public void setTemperature(float temperature) { this.temperature = temperature; }
 
+    /**
+     * LLM 配置是否完整可用
+     */
     public boolean isValid() {
         return llmModelId != null && !llmModelId.isEmpty()
             && llmApiUrl != null && !llmApiUrl.isEmpty()
             && llmApiKey != null && !llmApiKey.isEmpty();
+    }
+
+    /**
+     * TTS 是否已配置
+     */
+    public boolean isTtsConfigured() {
+        return ttsModelId != null && !ttsModelId.isEmpty()
+            && ttsApiUrl != null && !ttsApiUrl.isEmpty()
+            && ttsApiKey != null && !ttsApiKey.isEmpty();
     }
 }

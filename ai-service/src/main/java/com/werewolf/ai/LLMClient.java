@@ -7,6 +7,9 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * LLM 客户端 — 兼容 OpenAI 格式（OpenRouter / 直连均可）
+ */
 public class LLMClient {
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
 
@@ -32,14 +35,16 @@ public class LLMClient {
         messages.put(new JSONObject().put("role", "user").put("content", userMessage));
         body.put("messages", messages);
 
-        Request request = new Request.Builder()
+        Request.Builder reqBuilder = new Request.Builder()
             .url(config.getLlmApiUrl())
             .addHeader("Authorization", "Bearer " + config.getLlmApiKey())
             .addHeader("Content-Type", "application/json")
-            .post(RequestBody.create(body.toString(), JSON_TYPE))
-            .build();
+            .post(RequestBody.create(body.toString(), JSON_TYPE));
 
-        try (Response response = httpClient.newCall(request).execute()) {
+        // OpenRouter 推荐的可选头
+        addOpenRouterHeaders(reqBuilder);
+
+        try (Response response = httpClient.newCall(reqBuilder.build()).execute()) {
             String respBody = response.body() != null ? response.body().string() : "";
             if (!response.isSuccessful()) {
                 throw new LLMException("LLM request failed: " + respBody, response.code(), "api_error");
@@ -65,14 +70,26 @@ public class LLMClient {
         messages.put(new JSONObject().put("role", "user").put("content", userMessage));
         body.put("messages", messages);
 
-        Request request = new Request.Builder()
+        Request.Builder reqBuilder = new Request.Builder()
             .url(config.getLlmApiUrl())
             .addHeader("Authorization", "Bearer " + config.getLlmApiKey())
             .addHeader("Content-Type", "application/json")
-            .post(RequestBody.create(body.toString(), JSON_TYPE))
-            .build();
+            .post(RequestBody.create(body.toString(), JSON_TYPE));
 
-        httpClient.newCall(request).enqueue(callback);
+        addOpenRouterHeaders(reqBuilder);
+
+        httpClient.newCall(reqBuilder.build()).enqueue(callback);
+    }
+
+    /**
+     * 如果目标是 OpenRouter，添加推荐的可选头
+     */
+    private void addOpenRouterHeaders(Request.Builder builder) {
+        String url = config.getLlmApiUrl();
+        if (url != null && url.contains("openrouter.ai")) {
+            builder.addHeader("HTTP-Referer", "https://werewolf-app.local");
+            builder.addHeader("X-Title", "AI Werewolf");
+        }
     }
 }
 

@@ -10,18 +10,65 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.werewolf.ai.ApiConfig
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import javax.inject.Inject
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val apiConfig: ApiConfig
+) : androidx.lifecycle.ViewModel() {
+
+    private val _config = MutableStateFlow(loadState())
+    val config: StateFlow<SettingsFormState> = _config
+
+    private fun loadState() = SettingsFormState(
+        llmModelId = apiConfig.llmModelId ?: "xiaomi/mimo-v2-pro",
+        llmApiUrl = apiConfig.llmApiUrl ?: "https://openrouter.ai/api/v1/chat/completions",
+        llmApiKey = apiConfig.llmApiKey ?: "",
+        ttsModelId = apiConfig.ttsModelId ?: "mimo-v2-tts",
+        ttsApiUrl = apiConfig.ttsApiUrl ?: "",
+        ttsApiKey = apiConfig.ttsApiKey ?: ""
+    )
+
+    fun updateField(update: SettingsFormState.() -> SettingsFormState) {
+        _config.value = _config.value.update()
+    }
+
+    fun save(): Boolean {
+        val s = _config.value
+        if (s.llmApiKey.isBlank()) return false
+        apiConfig.llmModelId = s.llmModelId
+        apiConfig.llmApiUrl = s.llmApiUrl
+        apiConfig.llmApiKey = s.llmApiKey
+        apiConfig.ttsModelId = s.ttsModelId
+        apiConfig.ttsApiUrl = s.ttsApiUrl
+        apiConfig.ttsApiKey = s.ttsApiKey
+        return true
+    }
+}
+
+data class SettingsFormState(
+    val llmModelId: String = "",
+    val llmApiUrl: String = "",
+    val llmApiKey: String = "",
+    val ttsModelId: String = "",
+    val ttsApiUrl: String = "",
+    val ttsApiKey: String = "",
+    val saved: Boolean = false
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(navController: NavController) {
-    var llmModelId by remember { mutableStateOf("glm-5-flash") }
-    var llmApiUrl by remember { mutableStateOf("https://open.bigmodel.cn/api/paas/v4/chat/completions") }
-    var llmApiKey by remember { mutableStateOf("") }
-    var ttsModelId by remember { mutableStateOf("mimo-v2-tts") }
-    var ttsApiUrl by remember { mutableStateOf("") }
-    var ttsApiKey by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(false) }
+fun SettingsScreen(
+    navController: NavController,
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
+    val state by viewModel.config.collectAsState()
 
     Scaffold(
         topBar = {
@@ -42,63 +89,115 @@ fun SettingsScreen(navController: NavController) {
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            Text("🤖 AI 模型配置", style = MaterialTheme.typography.titleMedium)
+            // ===== LLM 配置 =====
+            Text("🤖 大模型配置（LLM）", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                "通过 OpenRouter 调用 mimo-v2-pro 进行 AI 对话和推理",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(modifier = Modifier.height(16.dp))
 
             OutlinedTextField(
-                value = llmModelId, onValueChange = { llmModelId = it; saved = false },
-                label = { Text("LLM 模型 ID") }, modifier = Modifier.fillMaxWidth()
+                value = state.llmModelId,
+                onValueChange = { viewModel.updateField { copy(llmModelId = it, saved = false) } },
+                label = { Text("模型 ID") },
+                placeholder = { Text("xiaomi/mimo-v2-pro") },
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
+
             OutlinedTextField(
-                value = llmApiUrl, onValueChange = { llmApiUrl = it; saved = false },
-                label = { Text("LLM API 地址") }, modifier = Modifier.fillMaxWidth()
+                value = state.llmApiUrl,
+                onValueChange = { viewModel.updateField { copy(llmApiUrl = it, saved = false) } },
+                label = { Text("API 地址") },
+                placeholder = { Text("https://openrouter.ai/api/v1/chat/completions") },
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
+
             OutlinedTextField(
-                value = llmApiKey, onValueChange = { llmApiKey = it; saved = false },
-                label = { Text("LLM API Key") },
+                value = state.llmApiKey,
+                onValueChange = { viewModel.updateField { copy(llmApiKey = it, saved = false) } },
+                label = { Text("API Key（OpenRouter）") },
                 visualTransformation = PasswordVisualTransformation(),
+                placeholder = { Text("sk-or-v1-...") },
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(24.dp))
-            Text("🔊 TTS 配置", style = MaterialTheme.typography.titleMedium)
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // ===== TTS 配置 =====
+            Text("🔊 语音合成（TTS）— 可选", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                "不填则纯文字模式，填了可开启语音播报",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(modifier = Modifier.height(16.dp))
 
             OutlinedTextField(
-                value = ttsModelId, onValueChange = { ttsModelId = it; saved = false },
-                label = { Text("TTS 模型 ID") }, modifier = Modifier.fillMaxWidth()
+                value = state.ttsModelId,
+                onValueChange = { viewModel.updateField { copy(ttsModelId = it, saved = false) } },
+                label = { Text("TTS 模型 ID") },
+                placeholder = { Text("mimo-v2-tts") },
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
+
             OutlinedTextField(
-                value = ttsApiUrl, onValueChange = { ttsApiUrl = it; saved = false },
-                label = { Text("TTS API 地址") }, modifier = Modifier.fillMaxWidth()
+                value = state.ttsApiUrl,
+                onValueChange = { viewModel.updateField { copy(ttsApiUrl = it, saved = false) } },
+                label = { Text("TTS API 地址") },
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
+
             OutlinedTextField(
-                value = ttsApiKey, onValueChange = { ttsApiKey = it; saved = false },
+                value = state.ttsApiKey,
+                onValueChange = { viewModel.updateField { copy(ttsApiKey = it, saved = false) } },
                 label = { Text("TTS API Key") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(24.dp))
+
+            // ===== 保存按钮 =====
             Button(
                 onClick = {
-                    // TODO: 保存到 Room
-                    saved = true
+                    val ok = viewModel.save()
+                    if (ok) viewModel.updateField { copy(saved = true) }
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (saved) "✅ 已保存" else "💾 保存配置")
+                Text(if (state.saved) "✅ 已保存" else "💾 保存配置")
             }
 
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
-                onClick = { /* TODO: 测试 LLM 连接 */ },
+                onClick = { /* TODO: 测试连接 */ },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("🔗 测试连接") }
+
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // ===== 帮助信息 =====
+            Text("📖 配置说明", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text("1. 注册 OpenRouter 账号：https://openrouter.ai", style = MaterialTheme.typography.bodyMedium)
+            Text("2. 在 Keys 页面创建 API Key（sk-or-v1-...）", style = MaterialTheme.typography.bodyMedium)
+            Text("3. 充值后即可使用 mimo-v2-pro 等模型", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Text("默认模型：xiaomi/mimo-v2-pro", style = MaterialTheme.typography.bodySmall)
+            Text("也可换成 deepseek/deepseek-chat-v3 等其他模型", style = MaterialTheme.typography.bodySmall)
 
             Spacer(modifier = Modifier.height(24.dp))
             HorizontalDivider()
@@ -108,8 +207,7 @@ fun SettingsScreen(navController: NavController) {
             Spacer(modifier = Modifier.height(8.dp))
             Text("AI 狼人杀 v1.0.0", style = MaterialTheme.typography.bodyMedium)
             Text("纯单机 · 用户自带 API Key", style = MaterialTheme.typography.bodySmall)
-            Text("LLM: GLM-5 / mimo-v2-omni", style = MaterialTheme.typography.bodySmall)
-            Text("TTS: mimo-v2-tts", style = MaterialTheme.typography.bodySmall)
+            Text("LLM: OpenRouter (mimo-v2-pro)", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

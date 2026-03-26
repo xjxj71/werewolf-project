@@ -12,16 +12,23 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.werewolf.ai.ApiConfig
+import com.werewolf.ai.LLMClient
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val apiConfig: ApiConfig
-) : androidx.lifecycle.ViewModel() {
+    private val apiConfig: ApiConfig,
+    private val llmClient: LLMClient
+) : ViewModel() {
 
     private val _config = MutableStateFlow(loadState())
     val config: StateFlow<SettingsFormState> = _config
@@ -50,6 +57,55 @@ class SettingsViewModel @Inject constructor(
         apiConfig.ttsApiKey = s.ttsApiKey
         return true
     }
+
+    fun testConnection() {
+        val s = _config.value
+        if (s.llmApiKey.isBlank()) {
+            _config.value = s.copy(testResult = TestResult.Error("请先填写 API Key"))
+            return
+        }
+        if (s.llmApiUrl.isBlank()) {
+            _config.value = s.copy(testResult = TestResult.Error("请先填写 API 地址"))
+            return
+        }
+
+        _config.value = s.copy(testResult = TestResult.Testing)
+
+        viewModelScope.launch {
+            try {
+                // 先保存当前表单到 ApiConfig
+                apiConfig.llmModelId = s.llmModelId
+                apiConfig.llmApiUrl = s.llmApiUrl
+                apiConfig.llmApiKey = s.llmApiKey
+
+                val response = withContext(Dispatchers.IO) {
+                    llmClient.chat(
+                        "You are a helpful assistant.",
+                        "Reply with: Hello"
+                    )
+                }
+                _config.value = _config.value.copy(
+                    testResult = TestResult.Success(response.take(100))
+                )
+            } catch (e: Exception) {
+                val msg = when {
+                    e.message?.contains("401") == true -> "API Key 无效，请检查"
+                    e.message?.contains("403") == true -> "无权限或余额不足"
+                    e.message?.contains("429") == true -> "请求太频繁，稍后再试"
+                    e.message?.contains("timeout") == true -> "连接超时，请检查网络"
+                    else -> "连接失败：${e.message?.take(80)}"
+                }
+                _config.value = _config.value.copy(testResult = TestResult.Error(msg))
+            }
+        }
+    }
+}
+
+sealed class TestResult {
+    data object None : TestResult()
+    data object Testing : TestResult()
+    data class Success(val reply: String) : TestResult()
+    data class Error(val message: String) : TestResult()
 }
 
 data class SettingsFormState(
@@ -59,7 +115,8 @@ data class SettingsFormState(
     val ttsModelId: String = "",
     val ttsApiUrl: String = "",
     val ttsApiKey: String = "",
-    val saved: Boolean = false
+    val saved: Boolean = false,
+    val testResult: TestResult = TestResult.None
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,7 +158,7 @@ fun SettingsScreen(
 
             OutlinedTextField(
                 value = state.llmModelId,
-                onValueChange = { viewModel.updateField { copy(llmModelId = it, saved = false) } },
+                onValueChange = { viewModel.updateField { copy(llmModelId = it, saved = false, testResult = TestResult.None) } },
                 label = { Text("模型 ID") },
                 placeholder = { Text("xiaomi/mimo-v2-pro") },
                 modifier = Modifier.fillMaxWidth()
@@ -110,7 +167,7 @@ fun SettingsScreen(
 
             OutlinedTextField(
                 value = state.llmApiUrl,
-                onValueChange = { viewModel.updateField { copy(llmApiUrl = it, saved = false) } },
+                onValueChange = { viewModel.updateField { copy(llmApiUrl = it, saved = false, testResult = TestResult.None) } },
                 label = { Text("API 地址") },
                 placeholder = { Text("https://openrouter.ai/api/v1/chat/completions") },
                 modifier = Modifier.fillMaxWidth()
@@ -119,7 +176,7 @@ fun SettingsScreen(
 
             OutlinedTextField(
                 value = state.llmApiKey,
-                onValueChange = { viewModel.updateField { copy(llmApiKey = it, saved = false) } },
+                onValueChange = { viewModel.updateField { copy(llmApiKey = it, saved = false, testResult = TestResult.None) } },
                 label = { Text("API Key（OpenRouter）") },
                 visualTransformation = PasswordVisualTransformation(),
                 placeholder = { Text("sk-or-v1-...") },
@@ -167,7 +224,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // ===== 保存按钮 =====
+            // ===== 操作按钮 =====
             Button(
                 onClick = {
                     val ok = viewModel.save()
@@ -179,10 +236,45 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+
             OutlinedButton(
-                onClick = { /* TODO: 测试连接 */ },
+                onClick = { viewModel.testConnection() },
+                enabled = state.testResult !is TestResult.Testing,
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("🔗 测试连接") }
+            ) {
+                if (state.testResult is TestResult.Testing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("测试中...")
+                } else {
+                    Text("🔗 测试连接")
+                }
+            }
+
+            // 测试结果提示
+            when (val result = state.testResult) {
+                is TestResult.Success -> {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Text(
+                            "✅ 连接成功！回复：${result.reply}",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+                is TestResult.Error -> {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Text(
+                            "❌ ${result.message}",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+                else -> {}
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
             HorizontalDivider()

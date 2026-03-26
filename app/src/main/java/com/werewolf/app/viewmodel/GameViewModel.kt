@@ -81,7 +81,8 @@ class GameViewModel @Inject constructor(
     private val gameRepository: GameRepository,
     private val ttsPlayer: TTSPlayer,
     private val gameRecorder: GameRecorder,
-    private val gameDao: GameDao
+    private val gameDao: GameDao,
+    private val gameSaveManager: GameSaveManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<GameUiState>(GameUiState.Idle)
@@ -296,12 +297,109 @@ class GameViewModel @Inject constructor(
         processPhase()
     }
 
+    // ========== 警长竞选 ==========
+
+    private suspend fun handlePoliceElection() {
+        addSystemMessage("⭐", "=== 警长竞选 ===")
+        addSystemMessage("📢", "12人局首日，开始警长竞选！警长投票计1.5票，可指定发言顺序。")
+
+        val alivePlayers = engine.state.alivePlayers
+
+        // AI 玩家随机决定是否参选
+        val candidates = mutableListOf<Player>()
+        for (player in alivePlayers) {
+            if (player.isHuman) {
+                // 真人选择是否参选
+                updatePlayingState(needsInput = true, inputPrompt = "是否参选警长？")
+                // 简化：真人默认参选
+                candidates.add(player)
+                addSystemMessage("⭐", "你参选了警长")
+            } else {
+                // AI 随机参选（40% 概率）
+                if (Math.random() < 0.4) {
+                    candidates.add(player)
+                    val persona = personas[player.personaId]
+                    val name = persona?.name ?: "${player.playerIndex}号"
+                    addSystemMessage("⭐", "$name 参选警长")
+                }
+            }
+        }
+
+        if (candidates.size < 2) {
+            addSystemMessage("🤷", "参选人数不足，本次无人当选警长")
+            return
+        }
+
+        // 竞选宣言
+        addSystemMessage("🎤", "竞选宣言阶段")
+        for (cand in candidates) {
+            if (!cand.isHuman) {
+                val persona = personas[cand.personaId]
+                if (persona != null) {
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, cand, engine.state,
+                            "你是参选警长的候选人，请发表竞选宣言",
+                            buildSecretInfo(cand))
+                    }
+                    addChatMessage(persona.name, persona.emoji, "【竞选宣言】${result.content}")
+                    playTTS(result.content, persona.voiceId)
+                }
+            }
+        }
+
+        // 投票选警长
+        addSystemMessage("🗳️", "投票选举警长")
+
+        val electionVotes = mutableMapOf<Int, Int>() // voterIndex -> candidateIndex
+        for (voter in alivePlayers) {
+            if (voter.isHuman) {
+                // 真人投票
+                val targetCandidates = candidates.filter { it.playerIndex != voter.playerIndex }
+                if (targetCandidates.isNotEmpty()) {
+                    updatePlayingState(needsInput = true, inputPrompt = "投票选警长")
+                    // 简化：自动投第一个非自己的候选人
+                    val vote = targetCandidates.first().playerIndex
+                    electionVotes[voter.playerIndex] = vote
+                }
+            } else {
+                // AI 随机投给候选人
+                val others = candidates.filter { it.playerIndex != voter.playerIndex }
+                if (others.isNotEmpty()) {
+                    electionVotes[voter.playerIndex] = others.random().playerIndex
+                }
+            }
+        }
+
+        // 统计票数
+        val voteCounts = electionVotes.values.groupingBy { it }.eachCount()
+        val maxVotes = voteCounts.maxByOrNull { it.value }?.value ?: 0
+        val winners = voteCounts.filter { it.value == maxVotes }.keys.toList()
+
+        if (winners.size == 1) {
+            val chiefIndex = winners.first()
+            engine.handlePoliceBadge(0, "transfer", chiefIndex) // 设置警长
+            val chief = alivePlayers.first { it.playerIndex == chiefIndex }
+            val persona = personas[chief.personaId]
+            val name = persona?.name ?: "${chiefIndex}号"
+            addSystemMessage("🏆", "$name 当选警长！投票计1.5票")
+        } else {
+            addSystemMessage("⚖️", "竞选平票，无人当选警长")
+        }
+    }
+
     // ========== 白天发言 ==========
 
     private suspend fun handleDaySpeech() {
+        val state = engine.state
+
+        // 12人局首轮：警长竞选
+        if (currentBoardSize == 12 && state.currentRound == 1 && state.policeChief == null) {
+            handlePoliceElection()
+        }
+
         addSystemMessage("☀️", "白天讨论时间，请依次发言")
 
-        val alivePlayers = engine.state.alivePlayers
+        val alivePlayers = state.alivePlayers
         val human = alivePlayers.firstOrNull { it.isHuman }
 
         // AI玩家依次发言
@@ -350,8 +448,16 @@ class GameViewModel @Inject constructor(
                 return
             }
 
-            // AI投票（暂时随机）
-            val target = engine.getRandomTarget(player.playerIndex)
+            // AI投票（LLM 分析局势）
+            val persona = personas[player.personaId]
+            val target = if (persona != null) {
+                withContext(Dispatchers.IO) {
+                    aiEngine.decideVote(persona, player, engine.state,
+                        messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
+                }
+            } else {
+                engine.getRandomTarget(player.playerIndex)
+            }
             votes.add(VoteRecord().apply {
                 voterIndex = player.playerIndex
                 this.targetIndex = target
@@ -374,10 +480,18 @@ class GameViewModel @Inject constructor(
             val state = engine.state
             val votes = mutableListOf<VoteRecord>(vote)
 
-            // AI投票
+            // AI投票（LLM 分析局势）
             for (player in state.alivePlayers) {
                 if (!player.isHuman) {
-                    val target = engine.getRandomTarget(player.playerIndex)
+                    val persona = personas[player.personaId]
+                    val target = if (persona != null) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.decideVote(persona, player, state,
+                                messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
+                        }
+                    } else {
+                        engine.getRandomTarget(player.playerIndex)
+                    }
                     votes.add(VoteRecord().apply {
                         voterIndex = player.playerIndex
                         this.targetIndex = target
@@ -605,6 +719,16 @@ class GameViewModel @Inject constructor(
             processPhase()
         }
     }
+
+    // ========== 存档/读档 ==========
+
+    fun saveGame(): Boolean {
+        return gameSaveManager.saveGame(engine, currentBoardSize, personas)
+    }
+
+    fun hasSave(): Boolean = gameSaveManager.hasSave()
+
+    fun deleteSave() = gameSaveManager.deleteSave()
 
     // ========== 辅助方法 ==========
 

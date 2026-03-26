@@ -84,6 +84,14 @@ private fun PlayingScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
+                },
+                actions = {
+                    var saved by remember { mutableStateOf(false) }
+                    IconButton(onClick = {
+                        saved = viewModel.saveGame()
+                    }) {
+                        Text(if (saved) "✅" else "💾", fontSize = 18.sp)
+                    }
                 }
             )
         },
@@ -237,6 +245,12 @@ private fun InputArea(
                             maxLines = 3
                         )
                         Spacer(modifier = Modifier.width(8.dp))
+                        // 语音输入按钮
+                        VoiceInputButton(
+                            onResult = { text ->
+                                viewModel.onHumanSpeech(text)
+                            }
+                        )
                         IconButton(
                             onClick = {
                                 if (inputText.isNotBlank()) {

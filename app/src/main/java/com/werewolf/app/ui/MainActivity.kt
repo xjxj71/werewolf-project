@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
                         SpectatorScreen(navController, boardSize = boardSize, hasGuard = hasGuard)
                     }
                     composable("role_guide") { RoleGuideScreen(navController) }
+                    composable("persona_editor") { PersonaEditorScreen(navController) }
                     composable("game_stats") { GameStatsScreen(navController) }
                     composable("replay/{gameId}") { backStack ->
                         val gameId = backStack.arguments?.getString("gameId")?.toLongOrNull() ?: 0L

@@ -42,7 +42,48 @@ public class AIDecisionEngine {
     }
 
     public int decideVote(AIPersona persona, Player player, GameState state, String conversationHistory) {
+        String systemPrompt = "你是狼人杀游戏中的玩家，现在是投票阶段。输出JSON格式投票决策。不要暴露你是AI。";
+        String alivePlayers = formatAlivePlayers(state, player);
+        String userPrompt = "你是" + persona.getName() + persona.getEmoji() +
+            "，性格：" + persona.getPersonality().getTrait() +
+            "，说话风格：" + persona.getPersonality().getSpeechStyle() +
+            "\n你的身份：" + player.getRole().getDisplayName() +
+            "（" + player.getCamp() + "阵营）" +
+            "\n第" + state.getCurrentRound() + "轮投票" +
+            "\n存活玩家：" + alivePlayers +
+            "\n本轮发言：\n" + (conversationHistory != null ? conversationHistory : "暂无") +
+            "\n\n请分析局势，选出你认为最可疑的玩家投票出局。" +
+            "输出JSON：{\"target\": N, \"reason\": \"...\"}" +
+            "\ntarget必须是存活玩家编号之一，不能投自己。";
+        try {
+            String response = llmClient.chat(systemPrompt, userPrompt);
+            JSONObject json = parseJson(response);
+            int target = json.optInt("target", -1);
+            // 验证目标有效性
+            if (target > 0 && isValidVoteTarget(state, player, target)) {
+                return target;
+            }
+        } catch (Exception e) {
+            // LLM 失败时回退到随机
+        }
         return getRandomAliveTarget(state, player);
+    }
+
+    private boolean isValidVoteTarget(GameState state, Player self, int targetIndex) {
+        if (targetIndex == self.getPlayerIndex()) return false;
+        for (Player p : state.getAlivePlayers()) {
+            if (p.getPlayerIndex() == targetIndex) return true;
+        }
+        return false;
+    }
+
+    private String formatAlivePlayers(GameState state, Player self) {
+        StringBuilder sb = new StringBuilder();
+        for (Player p : state.getAlivePlayers()) {
+            if (p.getPlayerIndex() == self.getPlayerIndex()) continue;
+            sb.append(p.getPlayerIndex()).append("号 ");
+        }
+        return sb.toString().trim();
     }
 
     private JSONObject parseJson(String response) throws JSONException {

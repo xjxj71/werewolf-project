@@ -51,6 +51,7 @@ fun HomeScreen(navController: NavController) {
         ) {
             OutlinedButton(onClick = { navController.navigate("role_guide") }) { Text("📖 角色") }
             OutlinedButton(onClick = { navController.navigate("game_stats") }) { Text("📊 战绩") }
+            OutlinedButton(onClick = { navController.navigate("persona_editor") }) { Text("🎭 人设") }
             OutlinedButton(onClick = { navController.navigate("settings") }) { Text("⚙️ 设置") }
         }
     }

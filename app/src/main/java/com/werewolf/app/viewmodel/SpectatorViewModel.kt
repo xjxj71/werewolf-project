@@ -212,14 +212,17 @@ class SpectatorViewModel @Inject constructor(
             delay((500 / speedMultiplier).toLong())
 
             if (persona != null) {
-                val result = withContext(Dispatchers.IO) {
-                    aiEngine.generateSpeech(persona, player, engine.state,
-                        messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                        "你已死亡，发表遗言")
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, player, engine.state,
+                            messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                            "你已死亡，发表遗言")
+                    }
+                    addChat(name, persona.emoji, result.content)
+                    ttsPlayer.speakAsync(result.content, persona.voiceId)
+                } catch (_: Exception) {
+                    addChat(name, persona.emoji, "我...不知道该说什么...")
                 }
-                addChat(name, persona.emoji, result.content)
-                // 语音播报
-                ttsPlayer.speakAsync(result.content, persona.voiceId)
                 delay((800 / speedMultiplier).toLong())
             }
         }
@@ -235,14 +238,17 @@ class SpectatorViewModel @Inject constructor(
         for (player in engine.state.alivePlayers) {
             val persona = personas[player.personaId]
             if (persona != null) {
-                val result = withContext(Dispatchers.IO) {
-                    aiEngine.generateSpeech(persona, player, engine.state,
-                        messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                        buildSecretInfo(player))
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, player, engine.state,
+                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                            buildSecretInfo(player))
+                    }
+                    addChat(persona.name, persona.emoji, result.content)
+                    ttsPlayer.speakAsync(result.content, persona.voiceId)
+                } catch (_: Exception) {
+                    addChat(persona.name, persona.emoji, "嗯...让我想想...")
                 }
-                addChat(persona.name, persona.emoji, result.content)
-                // 语音播报
-                ttsPlayer.speakAsync(result.content, persona.voiceId)
                 updateState(isProcessing = false)
                 delay((600 / speedMultiplier).toLong())
             }

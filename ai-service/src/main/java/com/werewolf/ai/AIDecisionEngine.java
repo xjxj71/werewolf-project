@@ -4,6 +4,9 @@ import com.werewolf.engine.model.*;
 import org.json.JSONObject;
 import org.json.JSONException;
 
+/**
+ * AI 决策引擎 — 所有方法异常安全，失败时返回降级结果
+ */
 public class AIDecisionEngine {
     private final LLMClient llmClient;
     private final PromptBuilder promptBuilder;
@@ -15,21 +18,22 @@ public class AIDecisionEngine {
 
     public SpeechResult generateSpeech(AIPersona persona, Player player, GameState state,
                                         String conversationHistory, String secretInfo) {
-        String systemPrompt = "你是狼人杀游戏中的玩家，不要暴露你是AI。";
-        String userPrompt = promptBuilder.buildSpeechPrompt(persona, player, state, conversationHistory, secretInfo);
         try {
+            String systemPrompt = "你是狼人杀游戏中的玩家，不要暴露你是AI。";
+            String userPrompt = promptBuilder.buildSpeechPrompt(persona, player, state, conversationHistory, secretInfo);
             String content = llmClient.chat(systemPrompt, userPrompt);
             return new SpeechResult(content, 0);
-        } catch (LLMException e) {
-            return new SpeechResult("我...我想想该怎么说...", 0);
+        } catch (Exception e) {
+            // 任何异常都返回降级发言
+            return new SpeechResult(getFallbackSpeech(persona), 0);
         }
     }
 
     public NightDecision makeNightDecision(String roleType, AIPersona persona, Player player,
                                             GameState state, String secretInfo) {
-        String systemPrompt = "你是狼人杀游戏中的玩家，输出JSON格式决策。";
-        String userPrompt = promptBuilder.buildNightPrompt(roleType, persona, player, state, secretInfo);
         try {
+            String systemPrompt = "你是狼人杀游戏中的玩家，输出JSON格式决策。";
+            String userPrompt = promptBuilder.buildNightPrompt(roleType, persona, player, state, secretInfo);
             String response = llmClient.chat(systemPrompt, userPrompt);
             JSONObject json = parseJson(response);
             int target = json.optInt("target", -1);
@@ -42,31 +46,49 @@ public class AIDecisionEngine {
     }
 
     public int decideVote(AIPersona persona, Player player, GameState state, String conversationHistory) {
-        String systemPrompt = "你是狼人杀游戏中的玩家，现在是投票阶段。输出JSON格式投票决策。不要暴露你是AI。";
-        String alivePlayers = formatAlivePlayers(state, player);
-        String userPrompt = "你是" + persona.getName() + persona.getEmoji() +
-            "，性格：" + persona.getPersonality().getTrait() +
-            "，说话风格：" + persona.getPersonality().getSpeechStyle() +
-            "\n你的身份：" + player.getRole().getDisplayName() +
-            "（" + player.getCamp() + "阵营）" +
-            "\n第" + state.getCurrentRound() + "轮投票" +
-            "\n存活玩家：" + alivePlayers +
-            "\n本轮发言：\n" + (conversationHistory != null ? conversationHistory : "暂无") +
-            "\n\n请分析局势，选出你认为最可疑的玩家投票出局。" +
-            "输出JSON：{\"target\": N, \"reason\": \"...\"}" +
-            "\ntarget必须是存活玩家编号之一，不能投自己。";
         try {
+            String systemPrompt = "你是狼人杀游戏中的玩家，现在是投票阶段。输出JSON格式投票决策。不要暴露你是AI。";
+            String alivePlayers = formatAlivePlayers(state, player);
+            String userPrompt = "你是" + safeName(persona) + safeEmoji(persona) +
+                "，性格：" + safeTrait(persona) +
+                "，说话风格：" + safeSpeechStyle(persona) +
+                "\n你的身份：" + player.getRole().getDisplayName() +
+                "（" + player.getCamp() + "阵营）" +
+                "\n第" + state.getCurrentRound() + "轮投票" +
+                "\n存活玩家：" + alivePlayers +
+                "\n本轮发言：\n" + (conversationHistory != null ? conversationHistory : "暂无") +
+                "\n\n请分析局势，选出你认为最可疑的玩家投票出局。" +
+                "输出JSON：{\"target\": N, \"reason\": \"...\"}" +
+                "\ntarget必须是存活玩家编号之一，不能投自己。";
             String response = llmClient.chat(systemPrompt, userPrompt);
             JSONObject json = parseJson(response);
             int target = json.optInt("target", -1);
-            // 验证目标有效性
             if (target > 0 && isValidVoteTarget(state, player, target)) {
                 return target;
             }
         } catch (Exception e) {
-            // LLM 失败时回退到随机
+            // 降级到随机
         }
         return getRandomAliveTarget(state, player);
+    }
+
+    // ========== 安全访问辅助 ==========
+
+    private String safeName(AIPersona p) { return p != null && p.getName() != null ? p.getName() : "玩家"; }
+    private String safeEmoji(AIPersona p) { return p != null && p.getEmoji() != null ? p.getEmoji() : ""; }
+    private String safeTrait(AIPersona p) { return p != null && p.getPersonality() != null ? p.getPersonality().getTrait() : "普通"; }
+    private String safeSpeechStyle(AIPersona p) { return p != null && p.getPersonality() != null ? p.getPersonality().getSpeechStyle() : "正常"; }
+
+    private String getFallbackSpeech(AIPersona persona) {
+        String[] fallbacks = {
+            "嗯...让我想想...",
+            "我觉得现在信息还不够，再看看吧。",
+            "大家继续发言，我先观察一下。",
+            "这个嘛...不好说啊。",
+            "我觉得要仔细分析一下投票记录。",
+            "我暂时没有特别怀疑的人。"
+        };
+        return fallbacks[(int)(Math.random() * fallbacks.length)];
     }
 
     private boolean isValidVoteTarget(GameState state, Player self, int targetIndex) {
@@ -104,6 +126,8 @@ public class AIDecisionEngine {
         } while (target.getPlayerIndex() == self.getPlayerIndex());
         return target.getPlayerIndex();
     }
+
+    // ========== 结果类 ==========
 
     public static class SpeechResult {
         private final String content;

@@ -6,16 +6,24 @@ import java.util.List;
 
 @Dao
 public interface GameDao {
-    // GameSession CRUD
+    // ========== GameSession CRUD ==========
     @Insert long insertGame(GameSessionEntity game);
     @Update void updateGame(GameSessionEntity game);
     @Query("SELECT * FROM game_session WHERE id = :id") GameSessionEntity getGame(long id);
     @Query("SELECT * FROM game_session WHERE status = 'playing' ORDER BY createdAt DESC")
     List<GameSessionEntity> getPlayingGames();
-    @Query("SELECT * FROM game_session WHERE status = 'finished' ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT * FROM game_session WHERE status = 'finished' ORDER BY finishedAt DESC LIMIT :limit")
     List<GameSessionEntity> getFinishedGames(int limit);
+    @Query("SELECT * FROM game_session WHERE status = 'finished' ORDER BY finishedAt DESC")
+    List<GameSessionEntity> getAllFinishedGames();
+    @Query("SELECT COUNT(*) FROM game_session WHERE status = 'finished'")
+    int getTotalFinishedGames();
+    @Query("SELECT COUNT(*) FROM game_session WHERE status = 'finished' AND winnerCamp = :camp")
+    int getWinCountByCamp(String camp);
+    @Query("SELECT humanRole, COUNT(*) as total, SUM(CASE WHEN winnerCamp = humanRole THEN 1 ELSE 0 END) as wins FROM game_session WHERE status = 'finished' GROUP BY humanRole")
+    List<RoleStats> getStatsByRole();
 
-    // GamePlayer
+    // ========== GamePlayer ==========
     @Insert void insertPlayers(List<GamePlayerEntity> players);
     @Query("SELECT * FROM game_player WHERE gameId = :gameId ORDER BY playerIndex")
     List<GamePlayerEntity> getPlayers(long gameId);
@@ -23,34 +31,41 @@ public interface GameDao {
     List<GamePlayerEntity> getAlivePlayers(long gameId);
     @Update void updatePlayer(GamePlayerEntity player);
 
-    // NightAction
+    // ========== NightAction ==========
     @Insert long insertNightAction(NightActionEntity action);
     @Query("SELECT * FROM night_action WHERE gameId = :gameId ORDER BY roundNum, id")
     List<NightActionEntity> getNightActions(long gameId);
 
-    // VoteRecord
+    // ========== VoteRecord ==========
     @Insert long insertVote(VoteRecordEntity vote);
     @Query("SELECT * FROM vote_record WHERE gameId = :gameId ORDER BY roundNum, id")
     List<VoteRecordEntity> getVotes(long gameId);
 
-    // SpeechRecord
+    // ========== SpeechRecord ==========
     @Insert long insertSpeech(SpeechRecordEntity speech);
     @Query("SELECT * FROM speech_record WHERE gameId = :gameId ORDER BY roundNum, id")
     List<SpeechRecordEntity> getSpeeches(long gameId);
 
-    // WolfChat
+    // ========== WolfChat ==========
     @Insert long insertWolfChat(WolfChatEntity chat);
     @Query("SELECT * FROM wolf_chat WHERE gameId = :gameId ORDER BY roundNum, id")
     List<WolfChatEntity> getWolfChats(long gameId);
 
-    // PoliceBadge
+    // ========== PoliceBadge ==========
     @Insert long insertBadgeLog(PoliceBadgeEntity log);
     @Query("SELECT * FROM police_badge_log WHERE gameId = :gameId ORDER BY id")
     List<PoliceBadgeEntity> getBadgeLogs(long gameId);
 
-    // UserConfig
+    // ========== UserConfig ==========
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void saveConfig(UserConfigEntity config);
     @Query("SELECT value FROM user_config WHERE key = :key")
     String getConfig(String key);
+
+    // ========== 按角色统计的 POJO ==========
+    class RoleStats {
+        public String humanRole;
+        public int total;
+        public int wins;
+    }
 }

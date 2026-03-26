@@ -13,27 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.ViewModel
 import androidx.navigation.NavController
-import com.werewolf.app.viewmodel.GameRepository
-import com.werewolf.app.viewmodel.GameResult
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import javax.inject.Inject
-
-@HiltViewModel
-class GameStatsViewModel @Inject constructor(
-    private val repository: GameRepository
-) : ViewModel() {
-
-    private val _results = MutableStateFlow(repository.getAllResults())
-    val results: StateFlow<List<GameResult>> = _results
-
-    fun refresh() {
-        _results.value = repository.getAllResults()
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,8 +21,8 @@ fun GameStatsScreen(
     navController: NavController,
     viewModel: GameStatsViewModel = hiltViewModel()
 ) {
-    LaunchedEffect(Unit) { viewModel.refresh() }
     val results by viewModel.results.collectAsState()
+    val stats by viewModel.stats.collectAsState()
 
     Scaffold(
         topBar = {
@@ -69,15 +49,11 @@ fun GameStatsScreen(
                 }
             }
         } else {
-            val totalGames = results.size
-            val wins = results.count { it.isWin }
-            val winRate = if (totalGames > 0) wins * 100 / totalGames else 0
-
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 总览卡片
+                // 总览
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -90,30 +66,30 @@ fun GameStatsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
-                                StatItem("总局数", "$totalGames")
-                                StatItem("胜场", "$wins")
-                                StatItem("胜率", "${winRate}%")
+                                StatItem("总局数", "${stats.totalGames}")
+                                StatItem("胜率", "${stats.winRate}%")
                             }
                         }
                     }
                 }
 
-                // 按角色统计
-                item {
-                    Text("按角色", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                }
-                val roleGroups = results.groupBy { it.playerRoleName }
-                items(roleGroups.toList()) { (role, games) ->
-                    val roleWins = games.count { it.isWin }
-                    val roleRate = if (games.isNotEmpty()) roleWins * 100 / games.size else 0
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(role, fontWeight = FontWeight.Bold)
-                            Text("${games.size}局 · ${roleWins}胜 · ${roleRate}%")
+                // 按角色
+                if (stats.byRole.isNotEmpty()) {
+                    item {
+                        Text("按角色", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(stats.byRole.toList()) { (roleName, pair) ->
+                        val (total, wins) = pair
+                        val rate = if (total > 0) wins * 100 / total else 0
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(roleName, fontWeight = FontWeight.Bold)
+                                Text("${total}局 · ${wins}胜 · ${rate}%")
+                            }
                         }
                     }
                 }

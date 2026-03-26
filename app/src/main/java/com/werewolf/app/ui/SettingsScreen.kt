@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -21,6 +21,7 @@ fun SettingsScreen(navController: NavController) {
     var ttsModelId by remember { mutableStateOf("mimo-v2-tts") }
     var ttsApiUrl by remember { mutableStateOf("") }
     var ttsApiKey by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -28,31 +29,34 @@ fun SettingsScreen(navController: NavController) {
                 title = { Text("⚙️ 设置") },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.Default.ArrowBack, "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 }
             )
         }
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             Text("🤖 AI 模型配置", style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(16.dp))
 
             OutlinedTextField(
-                value = llmModelId, onValueChange = { llmModelId = it },
+                value = llmModelId, onValueChange = { llmModelId = it; saved = false },
                 label = { Text("LLM 模型 ID") }, modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
-                value = llmApiUrl, onValueChange = { llmApiUrl = it },
+                value = llmApiUrl, onValueChange = { llmApiUrl = it; saved = false },
                 label = { Text("LLM API 地址") }, modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
-                value = llmApiKey, onValueChange = { llmApiKey = it },
+                value = llmApiKey, onValueChange = { llmApiKey = it; saved = false },
                 label = { Text("LLM API Key") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
@@ -63,17 +67,17 @@ fun SettingsScreen(navController: NavController) {
             Spacer(modifier = Modifier.height(16.dp))
 
             OutlinedTextField(
-                value = ttsModelId, onValueChange = { ttsModelId = it },
+                value = ttsModelId, onValueChange = { ttsModelId = it; saved = false },
                 label = { Text("TTS 模型 ID") }, modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
-                value = ttsApiUrl, onValueChange = { ttsApiUrl = it },
+                value = ttsApiUrl, onValueChange = { ttsApiUrl = it; saved = false },
                 label = { Text("TTS API 地址") }, modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
-                value = ttsApiKey, onValueChange = { ttsApiKey = it },
+                value = ttsApiKey, onValueChange = { ttsApiKey = it; saved = false },
                 label = { Text("TTS API Key") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
@@ -81,15 +85,31 @@ fun SettingsScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(24.dp))
             Button(
-                onClick = { /* 保存配置到 Room */ },
+                onClick = {
+                    // TODO: 保存到 Room
+                    saved = true
+                },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("💾 保存配置") }
+            ) {
+                Text(if (saved) "✅ 已保存" else "💾 保存配置")
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
-                onClick = { /* 测试 LLM 连接 */ },
+                onClick = { /* TODO: 测试 LLM 连接 */ },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("🔗 测试连接") }
+
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text("📱 关于", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("AI 狼人杀 v1.0.0", style = MaterialTheme.typography.bodyMedium)
+            Text("纯单机 · 用户自带 API Key", style = MaterialTheme.typography.bodySmall)
+            Text("LLM: GLM-5 / mimo-v2-omni", style = MaterialTheme.typography.bodySmall)
+            Text("TTS: mimo-v2-tts", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

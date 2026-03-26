@@ -15,6 +15,37 @@ import java.util.List;
 public class RoleAllocator {
 
     /**
+     * 随机分配角色（不指定真人玩家）
+     */
+    public List<Role> allocate(BoardConfig config) {
+        if (config == null) {
+            throw new IllegalArgumentException("BoardConfig 不能为空");
+        }
+        List<Role> roleList = new ArrayList<>(config.getRoles());
+        Collections.shuffle(roleList);
+        return roleList;
+    }
+
+    /**
+     * 分配角色，指定真人玩家的角色
+     * 先把真人角色放到指定位置，其余随机分配
+     */
+    public List<Role> allocateWithFixedRole(BoardConfig config, Role humanRole) {
+        if (config == null) {
+            throw new IllegalArgumentException("BoardConfig 不能为空");
+        }
+
+        List<Role> allRoles = new ArrayList<>(config.getRoles());
+        // 从角色列表中移除一个真人角色
+        allRoles.remove(humanRole);
+        // 剩余角色随机
+        Collections.shuffle(allRoles);
+        // 真人角色放第一个位置
+        allRoles.add(0, humanRole);
+        return allRoles;
+    }
+
+    /**
      * 随机分配角色
      *
      * @param config           板型配置

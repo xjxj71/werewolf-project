@@ -13,30 +13,44 @@ import androidx.navigation.NavController
 @Composable
 fun HomeScreen(navController: NavController) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text("🐺 AI 狼人杀", fontSize = 36.sp, textAlign = TextAlign.Center)
+        Text(
+            "1 个真人 vs N 个 AI",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Spacer(modifier = Modifier.height(48.dp))
-        
+
         Button(
             onClick = { navController.navigate("game_config") },
             modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) { Text("🎮 开始游戏", fontSize = 20.sp) }
-        
+        ) {
+            Text("🎮 开始游戏", fontSize = 20.sp)
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
-        
+
         OutlinedButton(
-            onClick = { /* 观战模式 */ },
+            onClick = { navController.navigate("spectator") },
             modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) { Text("👁️ 观战模式", fontSize = 20.sp) }
-        
+        ) {
+            Text("👁️ 观战模式", fontSize = 20.sp)
+        }
+
         Spacer(modifier = Modifier.height(32.dp))
-        
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            OutlinedButton(onClick = { /* 角色图鉴 */ }) { Text("📖 角色") }
-            OutlinedButton(onClick = { /* 战绩 */ }) { Text("📊 战绩") }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            OutlinedButton(onClick = { navController.navigate("role_guide") }) { Text("📖 角色") }
+            OutlinedButton(onClick = { navController.navigate("game_stats") }) { Text("📊 战绩") }
             OutlinedButton(onClick = { navController.navigate("settings") }) { Text("⚙️ 设置") }
         }
     }

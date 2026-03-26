@@ -4,99 +4,260 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
-
-data class ChatMessage(
-    val playerName: String,
-    val emoji: String,
-    val content: String,
-    val isMe: Boolean = false,
-    val isSystem: Boolean = false
-)
+import com.werewolf.engine.model.GameState
+import com.werewolf.engine.model.Role
+import com.werewolf.app.viewmodel.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GameScreen(navController: NavController) {
-    // 示例状态（后续替换为 ViewModel）
-    var currentRound by remember { mutableStateOf(1) }
-    var phase by remember { mutableStateOf("白天 · 自由发言") }
+fun GameScreen(
+    navController: NavController,
+    viewModel: GameViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsState()
+
+    when (val state = uiState) {
+        is GameUiState.Idle -> {
+            LaunchedEffect(Unit) {
+                viewModel.startGame(6)
+            }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+        is GameUiState.Configuring -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+                Text("正在准备游戏...", modifier = Modifier.padding(top = 80.dp))
+            }
+        }
+        is GameUiState.Playing -> {
+            PlayingScreen(
+                state = state,
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        is GameUiState.GameOver -> {
+            GameOverScreen(
+                state = state,
+                onBack = { navController.popBackStack() },
+                onRestart = { viewModel.startGame(6) }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayingScreen(
+    state: GameUiState.Playing,
+    viewModel: GameViewModel,
+    onBack: () -> Unit
+) {
     var inputText by remember { mutableStateOf("") }
-    
-    val messages = remember { mutableStateListOf(
-        ChatMessage("系统", "📢", "游戏开始！6人局：2狼 预言家+女巫 2民", isSystem = true),
-        ChatMessage("系统", "🌙", "天黑请闭眼...", isSystem = true),
-        ChatMessage("系统", "☀️", "天亮了！昨晚无人死亡。", isSystem = true),
-        ChatMessage("小狐狸", "🦊", "大家好，我是好人，我们来分析一下吧！"),
-        ChatMessage("老实人", "🐻", "我同意，我们先从昨晚的情况说起。"),
-        ChatMessage("小白兔", "🐰", "呜呜，我好害怕...我觉得大家都可疑！"),
-    )}
+    val listState = rememberLazyListState()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("🐺 第${currentRound}轮 · $phase") },
+                title = {
+                    Text(
+                        "🐺 第${state.round}轮 · ${state.phase.displayName()}",
+                        fontSize = 16.sp
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.Default.ArrowBack, "返回")
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 }
             )
         },
         bottomBar = {
-            // 玩家状态栏
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                listOf("🦊小狐", "🐻老实", "🐰小兔", "👤你").forEach {
-                    AssistChip(onClick = {}, label = { Text(it) })
-                }
-            }
+            GameBottomBar(state = state, viewModel = viewModel)
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            // 对话区
-            val listState = rememberLazyListState()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            // 玩家状态栏
+            PlayerStatusBar(players = state.players)
+
+            // 聊天消息区
             LazyColumn(
-                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
                 state = listState
             ) {
-                items(messages) { msg ->
-                    MessageBubble(msg)
-                    Spacer(modifier = Modifier.height(8.dp))
+                items(state.messages) { msg ->
+                    GameMessageBubble(msg)
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                // 处理中指示器
+                if (state.isProcessing) {
+                    item {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("AI 正在思考...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+
+            // 自动滚动到最新消息
+            LaunchedEffect(state.messages.size) {
+                if (state.messages.isNotEmpty()) {
+                    listState.animateScrollToItem(state.messages.size - 1)
                 }
             }
 
             // 输入区
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    placeholder = { Text("输入发言...") },
-                    modifier = Modifier.weight(1f)
+            if (state.needsInput) {
+                InputArea(
+                    state = state,
+                    viewModel = viewModel,
+                    inputText = inputText,
+                    onInputChange = { inputText = it }
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(onClick = {
-                    if (inputText.isNotBlank()) {
-                        messages.add(ChatMessage("你", "👤", inputText, isMe = true))
-                        inputText = ""
-                    }
-                }) {
-                    Icon(Icons.Default.Send, "发送")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerStatusBar(players: List<PlayerInfo>) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        players.forEach { player ->
+            val color = when {
+                !player.isAlive -> MaterialTheme.colorScheme.error
+                player.isHuman -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outline
+            }
+            val label = "${player.emoji}${player.index}号"
+            AssistChip(
+                onClick = {},
+                label = {
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        color = color
+                    )
                 }
-                IconButton(onClick = { /* 按住说话 */ }) {
-                    Text("🎤", fontSize = 20.sp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun InputArea(
+    state: GameUiState.Playing,
+    viewModel: GameViewModel,
+    inputText: String,
+    onInputChange: (String) -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                "⚡ ${state.inputPrompt}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            when (state.phase) {
+                GameState.Phase.WOLF_NIGHT -> {
+                    TargetSelection(
+                        players = state.players,
+                        selfIndex = state.humanIndex,
+                        onSelect = { viewModel.onHumanWolfKill(it) }
+                    )
+                }
+                GameState.Phase.GUARD_NIGHT -> {
+                    TargetSelection(
+                        players = state.players,
+                        selfIndex = state.humanIndex,
+                        onSelect = { viewModel.onHumanGuardProtect(it) }
+                    )
+                }
+                GameState.Phase.SEER_NIGHT -> {
+                    TargetSelection(
+                        players = state.players,
+                        selfIndex = state.humanIndex,
+                        onSelect = { viewModel.onHumanSeerCheck(it) }
+                    )
+                }
+                GameState.Phase.WITCH_NIGHT -> {
+                    WitchActionPanel(
+                        state = state,
+                        viewModel = viewModel
+                    )
+                }
+                GameState.Phase.DAY_SPEECH -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = onInputChange,
+                            placeholder = { Text("输入发言...") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = false,
+                            maxLines = 3
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        IconButton(
+                            onClick = {
+                                if (inputText.isNotBlank()) {
+                                    viewModel.onHumanSpeech(inputText)
+                                    onInputChange("")
+                                }
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, "发送")
+                        }
+                    }
+                }
+                GameState.Phase.VOTING -> {
+                    TargetSelection(
+                        players = state.votableTargets,
+                        selfIndex = state.humanIndex,
+                        onSelect = { viewModel.submitVote(it) }
+                    )
+                }
+                else -> {
+                    Text("等待中...")
                 }
             }
         }
@@ -104,16 +265,172 @@ fun GameScreen(navController: NavController) {
 }
 
 @Composable
-fun MessageBubble(msg: ChatMessage) {
-    Card(
-        colors = if (msg.isSystem) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        else CardDefaults.cardColors()
+private fun TargetSelection(
+    players: List<PlayerInfo>,
+    selfIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val targets = players.filter { it.isAlive && it.index != selfIndex }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+        targets.forEach { player ->
+            Button(
+                onClick = { onSelect(player.index) },
+                modifier = Modifier.height(40.dp)
+            ) {
+                Text("${player.emoji} ${player.index}号")
+            }
+        }
+    }
+}
+
+@Composable
+private fun WitchActionPanel(
+    state: GameUiState.Playing,
+    viewModel: GameViewModel
+) {
+    val human = state.players.firstOrNull { it.isHuman }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 救人按钮
+        Button(
+            onClick = {
+                val target = state.players.firstOrNull { !it.isAlive && it.diedReason == "killed" }
+                if (target != null) {
+                    viewModel.onHumanWitchSave(target.index)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("💚 救人")
+        }
+
+        // 毒人
+        TargetSelection(
+            players = state.players,
+            selfIndex = state.humanIndex,
+            onSelect = { viewModel.onHumanWitchPoison(it) }
+        )
+
+        // 跳过
+        OutlinedButton(
+            onClick = { viewModel.onHumanWitchSkip() },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("⏭️ 跳过")
+        }
+    }
+}
+
+@Composable
+private fun GameBottomBar(
+    state: GameUiState.Playing,
+    viewModel: GameViewModel
+) {
+    // 预言家查验结果展示
+    if (state.seerResult != null) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer
+            )
+        ) {
+            Text(
+                "🔮 查验结果：${state.seerResult}",
+                modifier = Modifier.padding(12.dp),
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun GameMessageBubble(msg: ChatMessage) {
+    Card(
+        colors = if (msg.isSystem) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        } else if (msg.isMe) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        } else {
+            CardDefaults.cardColors()
+        },
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp)
+        ) {
             if (!msg.isSystem) {
-                Text("${msg.emoji} ${msg.playerName}", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "${msg.emoji} ${msg.sender}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
             }
             Text(msg.content, style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+@Composable
+private fun GameOverScreen(
+    state: GameUiState.GameOver,
+    onBack: () -> Unit,
+    onRestart: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            state.winner,
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+
+        val human = state.players.firstOrNull { it.isHuman }
+        Text(
+            "你的身份：${human?.role?.emoji} ${human?.role?.displayName}",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Spacer(modifier = Modifier.height(32.dp))
+
+        Button(
+            onClick = onRestart,
+            modifier = Modifier.fillMaxWidth().height(56.dp)
+        ) {
+            Text("🔄 再来一局", fontSize = 20.sp)
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        OutlinedButton(
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth().height(56.dp)
+        ) {
+            Text("🏠 返回首页", fontSize = 20.sp)
+        }
+    }
+}
+
+// ========== 扩展函数 ==========
+
+private fun GameState.Phase.displayName(): String = when (this) {
+    GameState.Phase.WOLF_NIGHT -> "🐺 狼人行动"
+    GameState.Phase.GUARD_NIGHT -> "🛡️ 守卫行动"
+    GameState.Phase.SEER_NIGHT -> "🔮 预言家查验"
+    GameState.Phase.WITCH_NIGHT -> "🧪 女巫行动"
+    GameState.Phase.DAYBREAK -> "☀️ 天亮"
+    GameState.Phase.LAST_WORDS -> "💀 遗言"
+    GameState.Phase.DAY_SPEECH -> "💬 自由发言"
+    GameState.Phase.VOTING -> "🗳️ 投票"
+    GameState.Phase.PK_SPEECH -> "⚔️ PK发言"
+    GameState.Phase.PK_VOTING -> "⚔️ PK投票"
+    GameState.Phase.GAME_OVER -> "🏆 游戏结束"
 }

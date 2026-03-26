@@ -1,0 +1,382 @@
+package com.werewolf.app.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.werewolf.ai.AIDecisionEngine
+import com.werewolf.engine.GameEngine
+import com.werewolf.engine.model.*
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+
+/**
+ * 观战模式 ViewModel
+ * 全 AI 对局，玩家当上帝视角观看
+ */
+@HiltViewModel
+class SpectatorViewModel @Inject constructor(
+    private val engine: GameEngine,
+    private val aiEngine: AIDecisionEngine
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow<SpectatorUiState>(SpectatorUiState.Idle)
+    val uiState: StateFlow<SpectatorUiState> = _uiState.asStateFlow()
+
+    private val messages = mutableListOf<ChatMessage>()
+    private var personas: Map<String, AIPersona> = emptyMap()
+    private var speedMultiplier = 1.0f
+
+    fun startSpectating(boardSize: Int = 6, hasGuard: Boolean = true) {
+        viewModelScope.launch {
+            loadPersonas()
+
+            val config = when (boardSize) {
+                6 -> BoardConfig.create6Player()
+                9 -> BoardConfig.create9Player()
+                10 -> BoardConfig.create10Player()
+                12 -> BoardConfig.create12Player(hasGuard)
+                else -> BoardConfig.create6Player()
+            }
+
+            // 全AI游戏，humanPlayerIndex设为1但所有人都是AI
+            val state = engine.newGame(config, 1, null)
+            // 把"真人"也标记为AI
+            state.players.forEach { it.isHuman = false }
+            assignPersonas(state)
+
+            messages.clear()
+            addSystem("📢", "${boardSize}人局 · 全AI观战模式")
+            updateState()
+
+            processPhase()
+        }
+    }
+
+    fun setSpeed(speed: Float) {
+        speedMultiplier = speed
+    }
+
+    private suspend fun processPhase() {
+        val state = engine.state
+        if (state.isGameOver) {
+            handleGameOver()
+            return
+        }
+
+        val phase = state.currentPhase
+        when (phase) {
+            GameState.Phase.WOLF_NIGHT -> processWolfNight()
+            GameState.Phase.GUARD_NIGHT -> processGuardNight()
+            GameState.Phase.SEER_NIGHT -> processSeerNight()
+            GameState.Phase.WITCH_NIGHT -> processWitchNight()
+            GameState.Phase.DAYBREAK -> processDaybreak()
+            GameState.Phase.LAST_WORDS -> processLastWords()
+            GameState.Phase.DAY_SPEECH -> processDaySpeech()
+            GameState.Phase.VOTING -> processVoting()
+            GameState.Phase.PK_SPEECH -> processPKSpeech()
+            GameState.Phase.PK_VOTING -> processPKVoting()
+            GameState.Phase.GAME_OVER -> handleGameOver()
+        }
+    }
+
+    private suspend fun processWolfNight() {
+        addSystem("🌙", "天黑请闭眼...")
+        addSystem("🐺", "狼人请睁眼，选择要刀杀的目标")
+        delay((1000 / speedMultiplier).toLong())
+
+        val wolves = engine.state.aliveWolves
+        if (wolves.isNotEmpty()) {
+            val wolf = wolves.first()
+            val target = engine.getRandomTarget(wolf.playerIndex)
+            engine.wolfKill(target)
+
+            val persona = personas[wolf.personaId]
+            val name = persona?.name ?: "${wolf.playerIndex}号"
+            addSystem("🐺", "$name 选择刀杀 ${target}号")
+        }
+        engine.advancePhase()
+        updateState()
+        delay((800 / speedMultiplier).toLong())
+        processPhase()
+    }
+
+    private suspend fun processGuardNight() {
+        addSystem("🛡️", "守卫请睁眼")
+        delay((800 / speedMultiplier).toLong())
+
+        val guard = engine.getPlayerByRole(Role.GUARD)
+        if (guard != null) {
+            val target = engine.getRandomTarget(guard.playerIndex)
+            engine.guardProtect(target)
+        }
+        engine.advancePhase()
+        updateState()
+        delay((500 / speedMultiplier).toLong())
+        processPhase()
+    }
+
+    private suspend fun processSeerNight() {
+        addSystem("🔮", "预言家请睁眼")
+        delay((800 / speedMultiplier).toLong())
+
+        val seer = engine.getPlayerByRole(Role.SEER)
+        if (seer != null) {
+            val target = engine.getRandomTarget(seer.playerIndex)
+            val result = engine.seerCheck(target)
+            val persona = personas[seer.personaId]
+            val name = persona?.name ?: "${seer.playerIndex}号"
+            addSystem("🔍", "$name 查验 ${target}号 → ${if (result == "wolf") "🐺狼人" else "😇好人"}")
+        }
+        engine.advancePhase()
+        updateState()
+        delay((500 / speedMultiplier).toLong())
+        processPhase()
+    }
+
+    private suspend fun processWitchNight() {
+        addSystem("🧪", "女巫请睁眼")
+        delay((800 / speedMultiplier).toLong())
+
+        val witch = engine.getPlayerByRole(Role.WITCH)
+        if (witch != null) {
+            val wolfTarget = engine.state.wolfKillTarget
+            val persona = personas[witch.personaId]
+            val name = persona?.name ?: "${witch.playerIndex}号"
+            if (wolfTarget != null) {
+                addSystem("👁️", "$name 看到被刀的是 ${wolfTarget}号")
+            }
+            // AI女巫简单决策：50%概率救人，低概率毒人
+            if (wolfTarget != null && !engine.state.isWitchSaveUsed && Math.random() < 0.5) {
+                val success = engine.witchSave(wolfTarget)
+                if (success) addSystem("💚", "$name 救了 ${wolfTarget}号")
+            }
+        }
+        engine.advancePhase()
+        updateState()
+        delay((500 / speedMultiplier).toLong())
+        processPhase()
+    }
+
+    private suspend fun processDaybreak() {
+        val result = engine.resolveNight()
+        addSystem("☀️", "天亮了！${result.deathDescription}")
+        updateState()
+
+        if (engine.state.isGameOver) {
+            handleGameOver()
+            return
+        }
+
+        engine.advancePhase()
+        delay((1000 / speedMultiplier).toLong())
+        processPhase()
+    }
+
+    private suspend fun processLastWords() {
+        val dead = engine.state.players.filter {
+            !it.isAlive && it.diedRound == engine.state.currentRound
+        }
+        for (player in dead) {
+            val persona = personas[player.personaId]
+            val name = persona?.name ?: "${player.playerIndex}号"
+            addSystem("💀", "$name 的遗言")
+            delay((500 / speedMultiplier).toLong())
+
+            if (persona != null) {
+                val result = withContext(Dispatchers.IO) {
+                    aiEngine.generateSpeech(persona, player, engine.state,
+                        messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                        "你已死亡，发表遗言")
+                }
+                addChat(name, persona.emoji, result.content)
+                delay((800 / speedMultiplier).toLong())
+            }
+        }
+        engine.advancePhase()
+        updateState()
+        processPhase()
+    }
+
+    private suspend fun processDaySpeech() {
+        addSystem("☀️", "白天讨论，依次发言")
+        delay((500 / speedMultiplier).toLong())
+
+        for (player in engine.state.alivePlayers) {
+            val persona = personas[player.personaId]
+            if (persona != null) {
+                val result = withContext(Dispatchers.IO) {
+                    aiEngine.generateSpeech(persona, player, engine.state,
+                        messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                        buildSecretInfo(player))
+                }
+                addChat(persona.name, persona.emoji, result.content)
+                updateState(isProcessing = false)
+                delay((600 / speedMultiplier).toLong())
+            }
+        }
+        engine.advancePhase()
+        processPhase()
+    }
+
+    private suspend fun processVoting() {
+        addSystem("🗳️", "投票时间")
+        delay((500 / speedMultiplier).toLong())
+
+        val votes = mutableListOf<VoteRecord>()
+        for (player in engine.state.alivePlayers) {
+            val target = engine.getRandomTarget(player.playerIndex)
+            votes.add(VoteRecord().apply {
+                voterIndex = player.playerIndex
+                this.targetIndex = target
+            })
+            val persona = personas[player.personaId]
+            val name = persona?.name ?: "${player.playerIndex}号"
+            addSystem("🗳️", "$name 投票 → ${target}号")
+            delay((200 / speedMultiplier).toLong())
+        }
+
+        val result = engine.handleVotes(votes)
+        if (result.isTied) {
+            val cands = result.topCandidates.joinToString("、") { "${it.playerIndex}号" }
+            addSystem("⚖️", "平票！$cands 进入PK")
+        } else if (result.topCandidates.isNotEmpty()) {
+            val out = result.topCandidates.first()
+            addSystem("💀", "${out.playerIndex}号 ${out.role.displayName} 被投票出局")
+        }
+        updateState()
+
+        if (engine.state.isGameOver) {
+            handleGameOver()
+            return
+        }
+        engine.advancePhase()
+        delay((1000 / speedMultiplier).toLong())
+        processPhase()
+    }
+
+    private suspend fun processPKSpeech() {
+        addSystem("⚔️", "PK发言")
+        delay((500 / speedMultiplier).toLong())
+        engine.advancePhase()
+        processPhase()
+    }
+
+    private suspend fun processPKVoting() {
+        addSystem("⚔️", "PK投票")
+        delay((500 / speedMultiplier).toLong())
+        engine.advancePhase()
+        processPhase()
+    }
+
+    private fun handleGameOver() {
+        val state = engine.state
+        val winnerText = if (state.winner == "wolf") "🐺 狼人胜利！" else "😇 好人胜利！"
+        addSystem("🏆", winnerText)
+
+        _uiState.value = SpectatorUiState.GameOver(
+            winner = winnerText,
+            players = state.players.map { it.toInfo() },
+            messages = messages.toList()
+        )
+    }
+
+    private fun addSystem(emoji: String, content: String) {
+        messages.add(ChatMessage("系统", emoji, content, isSystem = true))
+    }
+
+    private fun addChat(sender: String, emoji: String, content: String) {
+        messages.add(ChatMessage(sender, emoji, content))
+    }
+
+    private fun updateState(isProcessing: Boolean = false) {
+        val state = engine.state ?: return
+        _uiState.value = SpectatorUiState.Watching(
+            round = state.currentRound,
+            phase = state.currentPhase,
+            players = state.players.map { it.toInfo() },
+            messages = messages.toList(),
+            isProcessing = isProcessing,
+            winner = state.winner
+        )
+    }
+
+    private fun buildSecretInfo(player: Player): String {
+        val sb = StringBuilder()
+        sb.append("你的身份：${player.role.displayName}")
+        if (player.role == Role.WEREWOLF) {
+            val wolves = engine.state.aliveWolves.filter { it.playerIndex != player.playerIndex }
+            if (wolves.isNotEmpty()) {
+                sb.append("\n狼队友：${wolves.joinToString("、") { "${it.playerIndex}号" }}")
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun loadPersonas() {
+        val defaults = listOf(
+            AIPersona("xiaohu", "小狐狸", "🦊", AIPersona.Personality("狡猾机敏", "拐弯抹角", 0.8f, 0.9f, 0.3f, 0.5f), null),
+            AIPersona("laoshi", "老实人", "🐻", AIPersona.Personality("憨厚直率", "有话直说", 0.3f, 0.1f, 0.7f, 0.4f), null),
+            AIPersona("xiaobaitu", "小白兔", "🐰", AIPersona.Personality("胆小善良", "结结巴巴", 0.9f, 0.2f, 0.6f, 0.8f), null),
+            AIPersona("fenxishi", "分析师", "🦉", AIPersona.Personality("冷静理性", "逻辑严密", 0.7f, 0.3f, 0.4f, 0.2f), null),
+            AIPersona("fuchouzhe", "复仇者", "🦅", AIPersona.Personality("记仇执着", "犀利直接", 0.9f, 0.5f, 0.3f, 0.9f), null),
+            AIPersona("chenmo", "沉默者", "🐢", AIPersona.Personality("沉默寡言", "言简意赅", 0.5f, 0.4f, 0.2f, 0.1f), null),
+            AIPersona("dushe", "毒舌", "🐍", AIPersona.Personality("刻薄毒辣", "冷嘲热讽", 0.7f, 0.6f, 0.3f, 0.7f), null),
+            AIPersona("heshilao", "和事佬", "🐼", AIPersona.Personality("温和圆滑", "和气生财", 0.3f, 0.2f, 0.9f, 0.3f), null),
+            AIPersona("xijing", "戏精", "🎭", AIPersona.Personality("戏剧夸张", "情感丰富", 0.4f, 0.8f, 0.5f, 1.0f), null),
+            AIPersona("laohaoren", "老好人", "🐕", AIPersona.Personality("善良轻信", "真诚友善", 0.2f, 0.1f, 0.8f, 0.5f), null),
+            AIPersona("huaiyilun", "怀疑论", "🐱", AIPersona.Personality("多疑敏感", "步步紧逼", 1.0f, 0.4f, 0.3f, 0.6f), null),
+            AIPersona("fumoasi", "福尔摩斯", "🔍", AIPersona.Personality("洞察敏锐", "抽丝剥茧", 0.8f, 0.3f, 0.5f, 0.3f), null)
+        )
+        personas = defaults.associateBy { it.id }
+    }
+
+    private fun assignPersonas(state: GameState) {
+        val pool = personas.values.toMutableList()
+        pool.shuffle()
+        var idx = 0
+        for (player in state.players) {
+            if (idx < pool.size) {
+                player.personaId = pool[idx].id
+                idx++
+            }
+        }
+    }
+
+    private fun Player.toInfo(): PlayerInfo {
+        val persona = personas[personaId]
+        return PlayerInfo(
+            index = playerIndex,
+            name = persona?.name ?: "${playerIndex}号",
+            emoji = persona?.emoji ?: role.emoji,
+            role = role,
+            isAlive = isAlive,
+            isHuman = false,
+            diedReason = diedReason
+        )
+    }
+}
+
+sealed class SpectatorUiState {
+    data object Idle : SpectatorUiState()
+
+    data class Watching(
+        val round: Int = 1,
+        val phase: GameState.Phase = GameState.Phase.WOLF_NIGHT,
+        val players: List<PlayerInfo> = emptyList(),
+        val messages: List<ChatMessage> = emptyList(),
+        val isProcessing: Boolean = false,
+        val winner: String? = null
+    ) : SpectatorUiState()
+
+    data class GameOver(
+        val winner: String,
+        val players: List<PlayerInfo>,
+        val messages: List<ChatMessage>
+    ) : SpectatorUiState()
+}

@@ -97,7 +97,10 @@ public class NightActionHandler {
             throw new IllegalArgumentException("GameState 不能为空");
         }
 
-        if (!ruleEngine.canWitchSave(state, getWitchIndex(state), targetIndex)) {
+        int witchIdx = getAliveWitchIndex(state);
+        if (witchIdx < 0) return false; // 女巫已死
+
+        if (!ruleEngine.canWitchSave(state, witchIdx, targetIndex)) {
             return false;
         }
 
@@ -244,6 +247,15 @@ public class NightActionHandler {
     private int getWitchIndex(GameState state) {
         for (Player p : state.getPlayers()) {
             if (p.getRole() == Role.WITCH) {
+                return p.getPlayerIndex();
+            }
+        }
+        return -1;
+    }
+
+    private int getAliveWitchIndex(GameState state) {
+        for (Player p : state.getPlayers()) {
+            if (p.getRole() == Role.WITCH && p.isAlive()) {
                 return p.getPlayerIndex();
             }
         }

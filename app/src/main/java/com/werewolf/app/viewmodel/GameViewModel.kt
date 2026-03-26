@@ -108,45 +108,50 @@ class GameViewModel @Inject constructor(
 
     fun startGame(boardSize: Int, hasGuard: Boolean = true) {
         viewModelScope.launch {
-            _uiState.value = GameUiState.Configuring(selectedBoard = boardSize, hasGuard = hasGuard)
-            currentBoardSize = boardSize
+            try {
+                _uiState.value = GameUiState.Configuring(selectedBoard = boardSize, hasGuard = hasGuard)
+                currentBoardSize = boardSize
 
-            val config = when (boardSize) {
-                6 -> BoardConfig.create6Player()
-                9 -> BoardConfig.create9Player()
-                10 -> BoardConfig.create10Player()
-                12 -> BoardConfig.create12Player(hasGuard)
-                else -> BoardConfig.create6Player()
+                val config = when (boardSize) {
+                    6 -> BoardConfig.create6Player()
+                    9 -> BoardConfig.create9Player()
+                    10 -> BoardConfig.create10Player()
+                    12 -> BoardConfig.create12Player(hasGuard)
+                    else -> BoardConfig.create6Player()
+                }
+
+                loadPersonas()
+
+                val state = engine.newGame(config, humanPlayerIndex, null)
+                val human = state.players.firstOrNull { it.isHuman }
+
+                messages.clear()
+                addSystemMessage("📢", "游戏开始！${boardSize}人局")
+                if (human != null) {
+                    addSystemMessage("🎲", "你的身份：${human.role.emoji} ${human.role.displayName}")
+                }
+
+                assignPersonas(state)
+
+                // 创建对局记录
+                try {
+                    val gameEntity = GameSessionEntity().apply {
+                        boardType = "$boardSize"
+                        humanPlayerId = human?.playerIndex ?: 1
+                        humanRole = human?.role?.name ?: "VILLAGER"
+                        status = "playing"
+                        createdAt = System.currentTimeMillis()
+                    }
+                    val gameId = gameDao.insertGame(gameEntity)
+                    gameRecorder.startRecording(gameId)
+                } catch (e: Exception) {
+                    // Room 写入失败不影响游戏进行
+                }
+
+                processPhase()
+            } catch (e: Exception) {
+                _uiState.value = GameUiState.Idle
             }
-
-            // 加载人设
-            loadPersonas()
-
-            // 创建游戏
-            val state = engine.newGame(config, humanPlayerIndex, null)
-
-            messages.clear()
-            addSystemMessage("📢", "游戏开始！${boardSize}人局")
-
-            val human = state.players.first { it.isHuman }
-            addSystemMessage("🎲", "你的身份：${human.role.emoji} ${human.role.displayName}")
-
-            // 分配AI人设
-            assignPersonas(state)
-
-            // 创建对局记录（Room）并开始录制
-            val gameEntity = GameSessionEntity().apply {
-                boardType = "$boardSize"
-                humanPlayerId = human.playerIndex
-                humanRole = human.role.name
-                status = "playing"
-                createdAt = System.currentTimeMillis()
-            }
-            val gameId = gameDao.insertGame(gameEntity)
-            gameRecorder.startRecording(gameId)
-
-            // 开始第一个夜晚
-            processPhase()
         }
     }
 

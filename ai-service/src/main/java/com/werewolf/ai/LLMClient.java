@@ -50,10 +50,20 @@ public class LLMClient {
                 throw new LLMException("LLM request failed: " + respBody, response.code(), "api_error");
             }
             JSONObject json = new JSONObject(respBody);
-            return json.getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .getString("content");
+            // 安全解析：兼容各种 API 响应格式
+            var choices = json.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) {
+                throw new LLMException("No choices in response: " + respBody, 200, "parse_error");
+            }
+            var message = choices.optJSONObject(0);
+            if (message == null) message = new JSONObject();
+            message = message.optJSONObject("message");
+            if (message == null) message = new JSONObject();
+            String content = message.optString("content", "");
+            if (content.isEmpty()) {
+                throw new LLMException("Empty content in response", 200, "parse_error");
+            }
+            return content;
         } catch (IOException e) {
             throw new LLMException("LLM request error: " + e.getMessage(), 0, "network_error");
         }

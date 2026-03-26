@@ -111,12 +111,16 @@ class SettingsViewModel @Inject constructor(
                     testResult = TestResult.Success(response.take(100))
                 )
             } catch (e: Exception) {
+                e.printStackTrace()
+                val errMsg = e.message ?: e.toString()
                 val msg = when {
-                    e.message?.contains("401") == true -> "API Key 无效，请检查"
-                    e.message?.contains("403") == true -> "无权限或余额不足"
-                    e.message?.contains("429") == true -> "请求太频繁，稍后再试"
-                    e.message?.contains("timeout") == true -> "连接超时，请检查网络"
-                    else -> "连接失败：${e.message?.take(80)}"
+                    errMsg.contains("401") -> "API Key 无效，请检查"
+                    errMsg.contains("403") -> "无权限或余额不足"
+                    errMsg.contains("429") -> "请求太频繁，稍后再试"
+                    errMsg.contains("timeout") || errMsg.contains("timed out") -> "连接超时，请检查网络"
+                    errMsg.contains("Failed to connect") || errMsg.contains("Unable to resolve") -> "网络连接失败"
+                    errMsg.contains("parse_error") -> "API 返回格式异常，请检查模型 ID"
+                    else -> "连接失败：${errMsg.take(80)}"
                 }
                 _config.value = _config.value.copy(testResult = TestResult.Error(msg))
             }

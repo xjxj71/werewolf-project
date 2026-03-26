@@ -153,10 +153,31 @@ class SpectatorViewModel @Inject constructor(
             if (wolfTarget != null) {
                 addSystem("👁️", "$name 看到被刀的是 ${wolfTarget}号")
             }
-            // AI女巫简单决策：50%概率救人，低概率毒人
-            if (wolfTarget != null && !engine.state.isWitchSaveUsed && Math.random() < 0.5) {
-                val success = engine.witchSave(wolfTarget)
-                if (success) addSystem("💚", "$name 救了 ${wolfTarget}号")
+            // AI女巫决策：LLM
+            try {
+                val decision = withContext(Dispatchers.IO) {
+                    aiEngine.makeNightDecision("witch", persona ?: return@withContext null, witch, engine.state, "")
+                }
+                if (decision != null) {
+                    when (decision.action) {
+                        "save" -> {
+                            if (wolfTarget != null && !engine.state.isWitchSaveUsed) {
+                                val success = engine.witchSave(wolfTarget)
+                                if (success) addSystem("💚", "$name 救了 ${wolfTarget}号")
+                            }
+                        }
+                        "poison" -> {
+                            val tIdx = decision.targetIndex
+                            if (tIdx > 0 && !engine.state.isWitchPoisonUsed) {
+                                engine.witchPoison(tIdx)
+                                addSystem("☠️", "$name 毒杀了 ${tIdx}号")
+                            }
+                        }
+                        else -> addSystem("⏭️", "$name 跳过了用药")
+                    }
+                }
+            } catch (_: Exception) {
+                // LLM 失败时跳过
             }
         }
         engine.advancePhase()

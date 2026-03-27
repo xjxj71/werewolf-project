@@ -160,24 +160,19 @@ fun SpectatorConfigScreen(
             }
         }
 
-        // LLM 未就绪提示
+        // LLM/TTS 未就绪提示
         if (showLLMDialog) {
             AlertDialog(
                 onDismissRequest = { showLLMDialog = false },
-                title = { Text("⚠️ 需要配置大模型") },
+                title = { Text("⚠️ 需要配置并测试大模型") },
                 text = {
-                    Text(
-                        if (!checkVM.apiConfig.isValid())
-                            "请先在设置中填写 API Key，测试通过后才能观战。"
-                        else
-                            "API 已配置但未测试通过，请在设置中点击「测试连接」。"
-                    )
+                    val msgs = mutableListOf<String>()
+                    if (!checkVM.apiConfig.isLlmReady()) msgs.add("• LLM 文字模型：未配置或未测试通过")
+                    if (!checkVM.apiConfig.isTtsReady()) msgs.add("• TTS 语音模型：已填 Key 但未测试通过")
+                    Text("请先完成以下配置：\n${msgs.joinToString("\n")}\n\n前往设置 → 测试连接")
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        showLLMDialog = false
-                        navController.navigate("settings") { popUpTo("home") }
-                    }) { Text("去设置") }
+                    TextButton(onClick = { showLLMDialog = false; navController.navigate("settings") { popUpTo("home") } }) { Text("去设置") }
                 },
                 dismissButton = {
                     TextButton(onClick = { showLLMDialog = false }) { Text("取消") }

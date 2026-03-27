@@ -17,7 +17,8 @@ public class ApiConfig {
 
     private int maxTokens = 500;
     private float temperature = 0.8f;
-    private boolean testPassed = false;
+    private boolean testPassed = false;       // LLM 测试通过
+    private boolean ttsTestPassed = false;    // TTS 测试通过
 
     public ApiConfig() {}
 
@@ -70,9 +71,29 @@ public class ApiConfig {
     public void setTestPassed(boolean testPassed) { this.testPassed = testPassed; }
 
     /**
-     * LLM 是否可以用于游戏（配置完整 + 测试通过）
+     * TTS 测试是否通过
+     */
+    public boolean isTtsTestPassed() { return ttsTestPassed; }
+    public void setTtsTestPassed(boolean ttsTestPassed) { this.ttsTestPassed = ttsTestPassed; }
+
+    /**
+     * LLM 是否就绪（配置完整 + 测试通过）
+     */
+    public boolean isLlmReady() {
+        return isValid() && testPassed;
+    }
+
+    /**
+     * TTS 是否就绪（未配置则视为就绪，配置了必须测试通过）
+     */
+    public boolean isTtsReady() {
+        return !isTtsConfigured() || ttsTestPassed;
+    }
+
+    /**
+     * 整体是否可以开始游戏：LLM 就绪 + TTS 就绪
      */
     public boolean isReady() {
-        return isValid() && testPassed;
+        return isLlmReady() && isTtsReady();
     }
 }

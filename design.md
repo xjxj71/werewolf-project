@@ -1069,8 +1069,8 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - [x] AI 夜间决策：makeNightDecision 调 LLM 输出 JSON
 - [x] AI 投票：decideVote 调 LLM 分析局势投票
 - [x] AI Service：LLMClient + TTSClient + PromptBuilder + AIDecisionEngine
-- [x] 设置页面：OpenRouter API Key 配置 + 测试连接 + Room 持久化 + LLM 就绪状态追踪
-- [x] LLM 准入检查：未配置/未测试通过时，点击开始游戏/观战弹窗引导去设置
+- [x] 设置页面：LLM + TTS 分开配置 + 独立测试连接 + Room 持久化 + 就绪状态追踪
+- [x] LLM/TTS 准入检查：LLM 必须测试通过；TTS 填了 Key 也必须测试通过；未填 TTS 跳过检查
 - [x] 游戏主界面：Compose + GameViewModel + StateFlow
 - [x] 6 人局全流程：夜晚→天亮→发言→投票→胜负
 - [x] 12 个预置人设 JSON + 12 种 Prompt 模板

@@ -75,19 +75,17 @@ class SettingsViewModel @Inject constructor(
             return
         }
         _config.value = s.copy(llmTestResult = TestResult.Testing)
+        applyToApiConfig(s)
 
         viewModelScope.launch {
             try {
-                applyToApiConfig(s)
                 val response = withContext(Dispatchers.IO) {
                     llmClient.chat("You are a helpful assistant.", "Reply with: Hello")
                 }
                 _config.value = _config.value.copy(llmTestResult = TestResult.Success(response.take(100)))
                 apiConfig.setTestPassed(true)
             } catch (e: Exception) {
-                e.printStackTrace()
-                val errMsg = e.message ?: e.toString()
-                val msg = formatError(errMsg)
+                val msg = "连接失败：${(e.message ?: "未知错误").take(80)}"
                 _config.value = _config.value.copy(llmTestResult = TestResult.Error(msg))
                 apiConfig.setTestPassed(false)
             }
@@ -107,36 +105,25 @@ class SettingsViewModel @Inject constructor(
             return
         }
         _config.value = s.copy(ttsTestResult = TestResult.Testing)
+        applyToApiConfig(s)
 
         viewModelScope.launch {
             try {
-                applyToApiConfig(s)
-                val ok = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     ttsClient.synthesize("测试", "default")
                 }
-                if (ok != null && ok.isNotEmpty()) {
-                    _config.value = _config.value.copy(ttsTestResult = TestResult.Success("TTS 连接成功，音频 ${ok.size} 字节"))
+                if (result != null && result.isNotEmpty()) {
+                    _config.value = _config.value.copy(ttsTestResult = TestResult.Success("TTS 连接成功，音频 ${result.size} 字节"))
                     apiConfig.setTtsTestPassed(true)
                 } else {
                     _config.value = _config.value.copy(ttsTestResult = TestResult.Error("TTS 返回空数据"))
                     apiConfig.setTtsTestPassed(false)
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
-                _config.value = _config.value.copy(ttsTestResult = TestResult.Error("TTS 连接失败：${(e.message ?: e.toString()).take(80)}"))
+                _config.value = _config.value.copy(ttsTestResult = TestResult.Error("TTS 连接失败：${(e.message ?: "未知错误").take(80)}"))
                 apiConfig.setTtsTestPassed(false)
             }
         }
-    }
-
-    private fun formatError(errMsg: String): String = when {
-        errMsg.contains("401") -> "API Key 无效，请检查"
-        errMsg.contains("403") -> "无权限或余额不足"
-        errMsg.contains("429") -> "请求太频繁，稍后再试"
-        errMsg.contains("timeout") || errMsg.contains("timed out") -> "连接超时，请检查网络"
-        errMsg.contains("Failed to connect") || errMsg.contains("Unable to resolve") -> "网络连接失败"
-        errMsg.contains("parse_error") -> "API 返回格式异常，请检查模型 ID"
-        else -> "连接失败：${errMsg.take(80)}"
     }
 
     private fun applyToApiConfig(s: SettingsFormState) {

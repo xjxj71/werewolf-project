@@ -44,13 +44,20 @@ public class NightActionHandler {
 
     /**
      * 处理守卫守护
+     * targetIndex <= 0 表示空守（不守护任何人）
      *
      * @param state       游戏状态
-     * @param targetIndex 目标玩家编号（1-based）
+     * @param targetIndex 目标玩家编号（1-based），<=0 表示空守
      */
     public void processGuardProtect(GameState state, int targetIndex) {
         if (state == null) {
             throw new IllegalArgumentException("GameState 不能为空");
+        }
+
+        // 空守：不设守护目标
+        if (targetIndex <= 0) {
+            state.setGuardLastTarget(null);
+            return;
         }
 
         if (!ruleEngine.canGuardProtect(state, targetIndex)) {

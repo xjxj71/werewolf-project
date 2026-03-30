@@ -28,7 +28,7 @@ public class Player {
 
     /**
      * 死亡原因
-     * 可选值: "killed"(狼杀) / "voted"(投票) / "poisoned"(毒杀) / "shot"(猎人开枪)
+     * 可选值: "killed"(狼杀) / "voted"(投票) / "poisoned"(毒杀) / "shot"(猎人开枪) / "exploded"(自爆)
      */
     private String diedReason;
 

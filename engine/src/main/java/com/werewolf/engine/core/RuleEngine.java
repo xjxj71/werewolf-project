@@ -185,6 +185,12 @@ public class RuleEngine {
      * 夜晚结算
      * 结算顺序: 守卫守护 → 狼人刀人(检查守卫) → 女巫救人/毒人
      *
+     * 标准规则:
+     * - 守卫守中 + 女巫救同一个人 = 同守同救，该人死
+     * - 守卫守中，女巫没救 = 守卫成功，人不死
+     * - 守卫没守，女巫救了 = 女巫救人成功，人不死
+     * - 空守/空刀: target 为 null 或 0 表示空
+     *
      * @param state 游戏状态
      * @return 夜晚结算结果
      */
@@ -197,45 +203,70 @@ public class RuleEngine {
         StringBuilder desc = new StringBuilder();
         int round = state.getCurrentRound();
 
-        // 获取狼人刀目标、守卫守目标、女巫救人/毒人目标
         Integer wolfTarget = state.getWolfKillTarget();
         Integer guardTarget = state.getGuardLastTarget();
         Integer witchSaveTarget = state.getWitchSaveTarget();
         Integer witchPoisonTarget = state.getWitchPoisonTarget();
 
-        // 1. 检查守卫是否守中狼刀目标
-        boolean guardSaved = (guardTarget != null && wolfTarget != null && guardTarget.equals(wolfTarget));
+        // 空刀: wolfTarget 为 null 或 <= 0
+        boolean wolfDidNothing = (wolfTarget == null || wolfTarget <= 0);
+        // 空守: guardTarget 本次为空（guardLastTarget 存的是上一轮，本轮要判断守卫是否行动了）
+        // 注意: guardLastTarget 在 processGuardProtect 里设的，如果有值说明守卫守了人
+        // 但要区分"守卫死了"和"守卫空守"
+        boolean guardDidNothing = true;
+        Player guard = null;
+        for (Player p : state.getPlayers()) {
+            if (p.getRole() == Role.GUARD && p.isAlive()) {
+                guard = p;
+                break;
+            }
+        }
+        if (guard != null && guardTarget != null) {
+            guardDidNothing = false;
+        }
 
-        // 2. 处理狼刀
-        if (wolfTarget != null) {
+        // 1. 检查守卫守中狼刀目标
+        boolean guardSaved = (!guardDidNothing && !wolfDidNothing
+                && guardTarget != null && guardTarget.equals(wolfTarget));
+
+        // 2. 检查女巫救人
+        boolean witchSaved = (!wolfDidNothing
+                && witchSaveTarget != null && witchSaveTarget.equals(wolfTarget));
+
+        // 3. 处理狼刀
+        if (!wolfDidNothing) {
             Player victim = findPlayer(state, wolfTarget);
             if (victim != null && victim.isAlive()) {
-                boolean diedFromWolf = !guardSaved;
-
-                // 检查女巫救人
-                if (witchSaveTarget != null && witchSaveTarget.equals(wolfTarget)) {
-                    diedFromWolf = false;
-                }
-
-                if (diedFromWolf) {
+                // 同守同救 → 该人死亡（标准规则）
+                if (guardSaved && witchSaved) {
                     victim.setAlive(false);
                     victim.setDiedRound(round);
                     victim.setDiedReason("killed");
                     deadPlayers.add(victim);
-                    desc.append(victim.getRole().getDisplayName()).append(" ").append(wolfTarget).append("号 被狼人击杀");
+                    desc.append(victim.getRole().getDisplayName()).append(" ").append(wolfTarget)
+                            .append("号 被狼人击杀（同守同救）");
                 } else if (guardSaved) {
+                    // 守卫守中，女巫没救 → 平安夜
                     desc.append("守卫守护成功，无人死亡");
-                } else {
+                } else if (witchSaved) {
+                    // 女巫救人，守卫没守 → 平安夜
                     desc.append("女巫救人成功，").append(wolfTarget).append("号 幸免于难");
+                } else {
+                    // 没守没救 → 死亡
+                    victim.setAlive(false);
+                    victim.setDiedRound(round);
+                    victim.setDiedReason("killed");
+                    deadPlayers.add(victim);
+                    desc.append(victim.getRole().getDisplayName()).append(" ").append(wolfTarget)
+                            .append("号 被狼人击杀");
                 }
             }
         } else {
-            // 狼人空刀
-            desc.append("狼人空刀，夜晚无人死亡");
+            desc.append("狼人空刀");
         }
 
-        // 3. 处理女巫毒人（与狼刀无关）
-        if (witchPoisonTarget != null) {
+        // 4. 处理女巫毒人（与狼刀无关）
+        if (witchPoisonTarget != null && witchPoisonTarget > 0) {
             Player poisoned = findPlayer(state, witchPoisonTarget);
             if (poisoned != null && poisoned.isAlive()) {
                 poisoned.setAlive(false);
@@ -250,8 +281,8 @@ public class RuleEngine {
             }
         }
 
-        if (deadPlayers.isEmpty()) {
-            desc.append("夜晚平安夜");
+        if (deadPlayers.isEmpty() && !wolfDidNothing) {
+            desc.append("，夜晚平安夜");
         }
 
         return new NightResult(deadPlayers, desc.toString());

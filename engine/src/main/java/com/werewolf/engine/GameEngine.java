@@ -286,9 +286,7 @@ public class GameEngine {
 
     // ========== 查询 ==========
 
-    /**
-     * 获取指定角色的玩家
-     */
+    /** 获取指定角色的存活玩家 */
     public Player getPlayerByRole(Role role) {
         for (Player p : state.getPlayers()) {
             if (p.getRole() == role && p.isAlive()) {
@@ -319,5 +317,68 @@ public class GameEngine {
         if (targets.isEmpty()) return -1;
         Collections.shuffle(targets);
         return targets.get(0).getPlayerIndex();
+    }
+
+    /**
+     * 获取随机存活目标（包含自己，用于狼人自刀）
+     */
+    public int getRandomTargetIncludingSelf(int selfIndex) {
+        List<Player> targets = new ArrayList<>();
+        for (Player p : state.getPlayers()) {
+            if (p.isAlive()) {
+                targets.add(p);
+            }
+        }
+        if (targets.isEmpty()) return -1;
+        Collections.shuffle(targets);
+        return targets.get(0).getPlayerIndex();
+    }
+
+    /**
+     * 狼人自爆 — 白天讨论阶段狼人主动亮身份出局，直接跳到黑夜
+     *
+     * @param wolfIndex 自爆的狼人编号
+     * @return 是否自爆成功
+     */
+    public boolean wolfExplode(int wolfIndex) {
+        Player wolf = findPlayer(wolfIndex);
+        if (wolf == null || !wolf.isAlive() || wolf.getRole() != Role.WEREWOLF) {
+            return false;
+        }
+        // 只能在白天发言或投票阶段自爆
+        GameState.Phase phase = state.getCurrentPhase();
+        if (phase != GameState.Phase.DAY_SPEECH && phase != GameState.Phase.VOTING) {
+            return false;
+        }
+
+        // 自爆狼人当场出局
+        wolf.setAlive(false);
+        wolf.setDiedRound(state.getCurrentRound());
+        wolf.setDiedReason("exploded");
+
+        state.setWolfExploded(true);
+        state.setExplodedWolfIndex(wolfIndex);
+
+        // 检查游戏结束
+        String winner = ruleEngine.checkWinner(state);
+        if (winner != null) {
+            state.setWinner(winner);
+            state.setCurrentPhase(GameState.Phase.GAME_OVER);
+            state.setFinishedAt(System.currentTimeMillis());
+        }
+
+        // 重置夜晚目标
+        state.resetNightTargets();
+
+        return true;
+    }
+
+    private Player findPlayer(int playerIndex) {
+        for (Player p : state.getPlayers()) {
+            if (p.getPlayerIndex() == playerIndex) {
+                return p;
+            }
+        }
+        return null;
     }
 }

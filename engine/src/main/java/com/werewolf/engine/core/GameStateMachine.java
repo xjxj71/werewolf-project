@@ -69,11 +69,25 @@ public class GameStateMachine {
                 next = Phase.DAY_SPEECH;
                 break;
             case DAY_SPEECH:
-                next = Phase.VOTING;
+                if (state.isWolfExploded()) {
+                    // 狼人自爆，跳过投票直接进入黑夜
+                    state.setWolfExploded(false);
+                    state.setExplodedWolfIndex(null);
+                    state.setCurrentRound(state.getCurrentRound() + 1);
+                    next = determineNightStartPhase();
+                } else {
+                    next = Phase.VOTING;
+                }
                 break;
             case VOTING:
                 if (pkTied) {
                     next = Phase.PK_SPEECH;
+                } else if (state.isWolfExploded()) {
+                    // 狼人自爆，跳过后续直接进入黑夜
+                    state.setWolfExploded(false);
+                    state.setExplodedWolfIndex(null);
+                    state.setCurrentRound(state.getCurrentRound() + 1);
+                    next = determineNightStartPhase();
                 } else {
                     // 投票结束，进入下一个夜晚
                     state.setCurrentRound(state.getCurrentRound() + 1);

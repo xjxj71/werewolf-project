@@ -68,6 +68,12 @@ public class GameState {
     /** PK 候选人玩家编号列表（平票进入 PK 的玩家） */
     private List<Integer> pkCandidates;
 
+    /** 本轮是否发生狼人自爆 */
+    private boolean wolfExploded;
+
+    /** 本轮自爆的狼人编号 */
+    private Integer explodedWolfIndex;
+
     /** 游戏开始时间戳（毫秒） */
     private long startedAt;
 
@@ -294,5 +300,21 @@ public class GameState {
 
     public void setPkCandidates(List<Integer> pkCandidates) {
         this.pkCandidates = pkCandidates;
+    }
+
+    public boolean isWolfExploded() {
+        return wolfExploded;
+    }
+
+    public void setWolfExploded(boolean wolfExploded) {
+        this.wolfExploded = wolfExploded;
+    }
+
+    public Integer getExplodedWolfIndex() {
+        return explodedWolfIndex;
+    }
+
+    public void setExplodedWolfIndex(Integer explodedWolfIndex) {
+        this.explodedWolfIndex = explodedWolfIndex;
     }
 }

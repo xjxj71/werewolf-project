@@ -24,7 +24,8 @@ import javax.inject.Inject
 class SpectatorViewModel @Inject constructor(
     private val engine: GameEngine,
     private val aiEngine: AIDecisionEngine,
-    private val ttsPlayer: TTSPlayer
+    private val ttsPlayer: TTSPlayer,
+    private val gameRepository: GameRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<SpectatorUiState>(SpectatorUiState.Idle)
@@ -100,7 +101,7 @@ class SpectatorViewModel @Inject constructor(
 
             val persona = personas[wolf.personaId]
             val name = persona?.name ?: "${wolf.playerIndex}号"
-            addSystem("🐺", "$name 选择刀杀 ${target}号")
+            addSystem("🐺", "${wolf.playerIndex}号 $name 选择刀杀 ${target}号")
         }
         engine.advancePhase()
         updateState()
@@ -133,7 +134,7 @@ class SpectatorViewModel @Inject constructor(
             val result = engine.seerCheck(target)
             val persona = personas[seer.personaId]
             val name = persona?.name ?: "${seer.playerIndex}号"
-            addSystem("🔍", "$name 查验 ${target}号 → ${if (result == "wolf") "🐺狼人" else "😇好人"}")
+            addSystem("🔍", "${seer.playerIndex}号 $name 查验 ${target}号 → ${if (result == "wolf") "🐺狼人" else "😇好人"}")
         }
         engine.advancePhase()
         updateState()
@@ -151,7 +152,7 @@ class SpectatorViewModel @Inject constructor(
             val persona = personas[witch.personaId]
             val name = persona?.name ?: "${witch.playerIndex}号"
             if (wolfTarget != null) {
-                addSystem("👁️", "$name 看到被刀的是 ${wolfTarget}号")
+                addSystem("👁️", "${witch.playerIndex}号 $name 看到被刀的是 ${wolfTarget}号")
             }
             // AI女巫决策：LLM
             try {
@@ -163,17 +164,17 @@ class SpectatorViewModel @Inject constructor(
                         "save" -> {
                             if (wolfTarget != null && !engine.state.isWitchSaveUsed) {
                                 val success = engine.witchSave(wolfTarget)
-                                if (success) addSystem("💚", "$name 救了 ${wolfTarget}号")
+                                if (success) addSystem("💚", "${witch.playerIndex}号 $name 救了 ${wolfTarget}号")
                             }
                         }
                         "poison" -> {
                             val tIdx = decision.targetIndex
                             if (tIdx > 0 && !engine.state.isWitchPoisonUsed) {
                                 engine.witchPoison(tIdx)
-                                addSystem("☠️", "$name 毒杀了 ${tIdx}号")
+                                addSystem("☠️", "${witch.playerIndex}号 $name 毒杀了 ${tIdx}号")
                             }
                         }
-                        else -> addSystem("⏭️", "$name 跳过了用药")
+                        else -> addSystem("⏭️", "${witch.playerIndex}号 $name 跳过了用药")
                     }
                 }
             } catch (_: Exception) {
@@ -208,7 +209,7 @@ class SpectatorViewModel @Inject constructor(
         for (player in dead) {
             val persona = personas[player.personaId]
             val name = persona?.name ?: "${player.playerIndex}号"
-            addSystem("💀", "$name 的遗言")
+            addSystem("💀", "${player.playerIndex}号 $name 的遗言")
             delay((500 / speedMultiplier).toLong())
 
             if (persona != null) {
@@ -219,11 +220,10 @@ class SpectatorViewModel @Inject constructor(
                             "你已死亡，发表遗言")
                     }
                     addChat(name, persona.emoji, result.content)
-                    ttsPlayer.speakAsync(result.content, persona.voiceId)
+                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
                 } catch (_: Exception) {
                     addChat(name, persona.emoji, "我...不知道该说什么...")
                 }
-                delay((800 / speedMultiplier).toLong())
             }
         }
         engine.advancePhase()
@@ -239,17 +239,18 @@ class SpectatorViewModel @Inject constructor(
             val persona = personas[player.personaId]
             if (persona != null) {
                 try {
+                    updateState(isProcessing = true, currentSpeaker = player.playerIndex)
                     val result = withContext(Dispatchers.IO) {
                         aiEngine.generateSpeech(persona, player, engine.state,
                             messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
                             buildSecretInfo(player))
                     }
                     addChat(persona.name, persona.emoji, result.content)
-                    ttsPlayer.speakAsync(result.content, persona.voiceId)
+                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
                 } catch (_: Exception) {
                     addChat(persona.name, persona.emoji, "嗯...让我想想...")
                 }
-                updateState(isProcessing = false)
+                updateState(isProcessing = false, currentSpeaker = null)
                 delay((600 / speedMultiplier).toLong())
             }
         }
@@ -270,12 +271,14 @@ class SpectatorViewModel @Inject constructor(
             })
             val persona = personas[player.personaId]
             val name = persona?.name ?: "${player.playerIndex}号"
-            addSystem("🗳️", "$name 投票 → ${target}号")
+            addSystem("🗳️", "${player.playerIndex}号 $name 投票 → ${target}号")
             delay((200 / speedMultiplier).toLong())
         }
 
         val result = engine.handleVotes(votes)
         if (result.isTied) {
+            val pkPlayerIndices = result.topCandidates.map { it.playerIndex }
+            engine.state.pkCandidates = pkPlayerIndices
             val cands = result.topCandidates.joinToString("、") { "${it.playerIndex}号" }
             addSystem("⚖️", "平票！$cands 进入PK")
         } else if (result.topCandidates.isNotEmpty()) {
@@ -294,16 +297,93 @@ class SpectatorViewModel @Inject constructor(
     }
 
     private suspend fun processPKSpeech() {
-        addSystem("⚔️", "PK发言")
+        addSystem("⚔️", "PK发言阶段 — 平票选手各发言一轮")
         delay((500 / speedMultiplier).toLong())
+
+        val pkIndices = engine.state.pkCandidates
+        if (pkIndices.isNullOrEmpty()) {
+            engine.advancePhase()
+            processPhase()
+            return
+        }
+
+        val pkPlayers = engine.state.players.filter { it.playerIndex in pkIndices && it.isAlive() }
+
+        for (player in pkPlayers) {
+            val persona = personas[player.personaId]
+            if (persona != null) {
+                try {
+                    updateState(isProcessing = true, currentSpeaker = player.playerIndex)
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, player, engine.state,
+                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                            "PK发言，为自己辩护")
+                    }
+                    addChat(persona.name, persona.emoji, "【PK】${result.content}")
+                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                } catch (_: Exception) {
+                    addChat(persona.name, persona.emoji, "我没什么好说的...")
+                }
+                updateState(currentSpeaker = null)
+                delay((600 / speedMultiplier).toLong())
+            }
+        }
         engine.advancePhase()
         processPhase()
     }
 
     private suspend fun processPKVoting() {
-        addSystem("⚔️", "PK投票")
+        addSystem("🗳️", "PK投票 — 非PK玩家投票淘汰PK候选人")
         delay((500 / speedMultiplier).toLong())
+
+        val pkIndices = engine.state.pkCandidates
+        if (pkIndices.isNullOrEmpty()) {
+            engine.advancePhase()
+            processPhase()
+            return
+        }
+
+        val pkSet = pkIndices.toSet()
+        val voters = engine.state.alivePlayers.filter { it.playerIndex !in pkSet }
+        val pkPlayers = engine.state.players.filter { it.playerIndex in pkSet && it.isAlive() }
+
+        if (pkPlayers.size <= 1 || voters.isEmpty()) {
+            engine.state.pkCandidates = null
+            engine.advancePhase()
+            processPhase()
+            return
+        }
+
+        // 非 PK 玩家投票给 PK 候选人
+        val votes = mutableListOf<VoteRecord>()
+        for (voter in voters) {
+            val target = pkPlayers.random().playerIndex
+            votes.add(VoteRecord().apply {
+                voterIndex = voter.playerIndex
+                this.targetIndex = target
+            })
+            val persona = personas[voter.personaId]
+            val name = persona?.name ?: "${voter.playerIndex}号"
+            addSystem("🗳️", "${voter.playerIndex}号 $name 投票 → ${target}号")
+            delay((200 / speedMultiplier).toLong())
+        }
+
+        val result = engine.handlePKVotes(votes, pkPlayers)
+        if (result.isTied) {
+            addSystem("🤷", "PK仍平票，无人出局，进入黑夜")
+        } else if (result.topCandidates.isNotEmpty()) {
+            val votedOut = result.topCandidates.first()
+            addSystem("💀", "${votedOut.playerIndex}号 ${votedOut.role.displayName} 被PK投票出局")
+        }
+        engine.state.pkCandidates = null
+        updateState()
+
+        if (engine.state.isGameOver) {
+            handleGameOver()
+            return
+        }
         engine.advancePhase()
+        delay((1000 / speedMultiplier).toLong())
         processPhase()
     }
 
@@ -311,6 +391,18 @@ class SpectatorViewModel @Inject constructor(
         val state = engine.state
         val winnerText = if (state.winner == "wolf") "🐺 狼人胜利！" else "😇 好人胜利！"
         addSystem("🏆", winnerText)
+
+        // 记录观战对局到战绩
+        try {
+            gameRepository.saveSpectatorResult(
+                boardSize = state.players.size,
+                winner = state.winner ?: "good",
+                rounds = state.currentRound
+            )
+            addSystem("💾", "对局已保存到战绩")
+        } catch (e: Exception) {
+            addSystem("⚠️", "保存战绩失败: ${e.message}")
+        }
 
         _uiState.value = SpectatorUiState.GameOver(
             winner = winnerText,
@@ -327,7 +419,7 @@ class SpectatorViewModel @Inject constructor(
         messages.add(ChatMessage(sender, emoji, content))
     }
 
-    private fun updateState(isProcessing: Boolean = false) {
+    private fun updateState(isProcessing: Boolean = false, currentSpeaker: Int? = null) {
         val state = engine.state ?: return
         _uiState.value = SpectatorUiState.Watching(
             round = state.currentRound,
@@ -335,7 +427,8 @@ class SpectatorViewModel @Inject constructor(
             players = state.players.map { it.toInfo() },
             messages = messages.toList(),
             isProcessing = isProcessing,
-            winner = state.winner
+            winner = state.winner,
+            currentSpeaker = currentSpeaker
         )
     }
 
@@ -404,7 +497,8 @@ sealed class SpectatorUiState {
         val players: List<PlayerInfo> = emptyList(),
         val messages: List<ChatMessage> = emptyList(),
         val isProcessing: Boolean = false,
-        val winner: String? = null
+        val winner: String? = null,
+        val currentSpeaker: Int? = null
     ) : SpectatorUiState()
 
     data class GameOver(

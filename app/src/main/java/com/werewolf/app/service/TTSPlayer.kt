@@ -1,12 +1,15 @@
 package com.werewolf.app.service
 
 import android.media.MediaPlayer
+import android.util.Log
 import com.werewolf.ai.ApiConfig
 import com.werewolf.ai.TTSClient
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 
 /**
  * TTS 语音播放服务
@@ -20,28 +23,93 @@ class TTSPlayer @Inject constructor(
     private var mediaPlayer: MediaPlayer? = null
     private var tempFile: File? = null
 
-    fun speak(text: String, voiceId: String = "default"): Boolean {
-        if (!apiConfig.isTtsConfigured()) return false
+    fun speak(text: String, voiceId: String = "mimo_default"): Boolean {
+        if (!apiConfig.isTtsConfigured()) {
+            Log.w("TTSPlayer", "TTS 未配置，跳过语音")
+            return false
+        }
         if (text.isBlank()) return false
         return try {
             stop()
             val input = if (text.length > 200) text.substring(0, 200) else text
+            Log.d("TTSPlayer", "请求 TTS: voice=$voiceId, text=${input.take(30)}...")
             val audioBytes = ttsClient.synthesize(input, voiceId)
-            if (audioBytes == null || audioBytes.isEmpty()) return false
+            if (audioBytes == null || audioBytes.isEmpty()) {
+                Log.w("TTSPlayer", "TTS 返回空数据")
+                return false
+            }
+            Log.d("TTSPlayer", "TTS 返回 ${audioBytes.size} 字节")
             val file = File.createTempFile("tts_", ".mp3")
             FileOutputStream(file).use { it.write(audioBytes) }
             tempFile = file
             mediaPlayer = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
-                prepare()
+                prepareAsync()
+                setOnPreparedListener { mp -> mp.start() }
                 setOnCompletionListener { mp -> mp.release(); cleanup() }
-                start()
+                setOnErrorListener { mp, what, extra -> Log.e("TTSPlayer", "MediaPlayer 错误: what=$what extra=$extra"); mp.release(); cleanup(); true }
             }
             true
-        } catch (_: Exception) { false }
+        } catch (e: Exception) {
+            Log.e("TTSPlayer", "TTS 播放失败: ${e.message}", e)
+            false
+        }
     }
 
-    fun speakAsync(text: String, voiceId: String = "default", onDone: ((Boolean) -> Unit)? = null) {
+    /**
+     * 挂起版本：请求 TTS + 等待播放完成才返回
+     * 适合观战模式等需要串行播放的场景
+     */
+    suspend fun speakSuspend(text: String, voiceId: String = "mimo_default"): Boolean {
+        if (!apiConfig.isTtsConfigured()) {
+            Log.w("TTSPlayer", "TTS 未配置，跳过语音")
+            return false
+        }
+        if (text.isBlank()) return false
+        return try {
+            stop()
+            val input = if (text.length > 200) text.substring(0, 200) else text
+            Log.d("TTSPlayer", "请求 TTS: voice=$voiceId, text=${input.take(30)}...")
+            val audioBytes = ttsClient.synthesize(input, voiceId)
+            if (audioBytes == null || audioBytes.isEmpty()) {
+                Log.w("TTSPlayer", "TTS 返回空数据")
+                return false
+            }
+            Log.d("TTSPlayer", "TTS 返回 ${audioBytes.size} 字节")
+            val file = File.createTempFile("tts_", ".mp3")
+            FileOutputStream(file).use { it.write(audioBytes) }
+            tempFile = file
+
+            suspendCancellableCoroutine { cont ->
+                var resumed = false
+                val mp = MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    setOnPreparedListener { it.start() }
+                    setOnCompletionListener {
+                        release(); cleanup()
+                        if (!resumed) { resumed = true; cont.resume(true) }
+                    }
+                    setOnErrorListener { mp, what, extra ->
+                        Log.e("TTSPlayer", "MediaPlayer 错误: what=$what extra=$extra")
+                        mp.release(); cleanup()
+                        if (!resumed) { resumed = true; cont.resume(false) }
+                        true
+                    }
+                    prepareAsync()
+                }
+                mediaPlayer = mp
+                cont.invokeOnCancellation {
+                    try { mp.release() } catch (_: Exception) {}
+                    cleanup()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("TTSPlayer", "TTS 播放失败: ${e.message}", e)
+            false
+        }
+    }
+
+    fun speakAsync(text: String, voiceId: String = "mimo_default", onDone: ((Boolean) -> Unit)? = null) {
         Thread { val ok = speak(text, voiceId); onDone?.invoke(ok) }.start()
     }
 

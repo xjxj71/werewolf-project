@@ -96,12 +96,16 @@ class SpectatorViewModel @Inject constructor(
         val wolves = engine.state.aliveWolves
         if (wolves.isNotEmpty()) {
             val wolf = wolves.first()
-            val target = engine.getRandomTarget(wolf.playerIndex)
+            val target = engine.getRandomTargetIncludingSelf(wolf.playerIndex)
             engine.wolfKill(target)
 
             val persona = personas[wolf.personaId]
             val name = persona?.name ?: "${wolf.playerIndex}号"
-            addSystem("🐺", "${wolf.playerIndex}号 $name 选择刀杀 ${target}号")
+            if (target == wolf.playerIndex) {
+                addSystem("🐺", "${wolf.playerIndex}号 $name 选择自刀 ${target}号 🗡️")
+            } else {
+                addSystem("🐺", "${wolf.playerIndex}号 $name 选择刀杀 ${target}号")
+            }
         }
         engine.advancePhase()
         updateState()
@@ -252,6 +256,32 @@ class SpectatorViewModel @Inject constructor(
                 }
                 updateState(isProcessing = false, currentSpeaker = null)
                 delay((600 / speedMultiplier).toLong())
+
+                // 狼人自爆检查：存活狼人有概率在发言后自爆（模拟策略性自爆）
+                if (player.role == Role.WEREWOLF && engine.state.aliveWolves.size > 1) {
+                    val explodeChance = when {
+                        engine.state.currentRound <= 2 -> 0.05f  // 前两轮低概率
+                        engine.state.alivePlayers.size <= 5 -> 0.15f // 残局高概率
+                        else -> 0.08f
+                    }
+                    if (Math.random() < explodeChance) {
+                        val success = engine.wolfExplode(player.playerIndex)
+                        if (success) {
+                            addSystem("💥", "${player.playerIndex}号 ${persona.name} 自爆出局！跳过剩余发言进入黑夜")
+                            updateState()
+                            delay((1000 / speedMultiplier).toLong())
+                            // 自爆后直接进入黑夜
+                            if (!engine.state.isGameOver) {
+                                engine.advancePhase()
+                                processPhase()
+                                return
+                            } else {
+                                handleGameOver()
+                                return
+                            }
+                        }
+                    }
+                }
             }
         }
         engine.advancePhase()

@@ -827,6 +827,31 @@ class GameViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 真人狼人自爆
+     */
+    fun onHumanExplode() {
+        viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            val success = engine.wolfExplode(human.playerIndex)
+            if (success) {
+                addSystemMessage("💥", "${human.playerIndex}号 自爆出局！跳过所有发言进入黑夜")
+                val persona = personas[human.personaId]
+                val name = persona?.name ?: "你"
+                gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, "自爆", human.personaId, false)
+                updatePlayingState(needsInput = false)
+
+                if (engine.state.isGameOver) {
+                    handleGameOver()
+                    return@launch
+                }
+
+                engine.advancePhase()
+                processPhase()
+            }
+        }
+    }
+
     fun onHumanHunterShoot(targetIndex: Int) {
         viewModelScope.launch {
             engine.hunterShoot(humanPlayerIndex, targetIndex)

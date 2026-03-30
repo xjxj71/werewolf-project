@@ -212,7 +212,7 @@ private fun InputArea(
 
             when (state.phase) {
                 GameState.Phase.WOLF_NIGHT -> {
-                    TargetSelection(
+                    TargetSelectionIncludingSelf(
                         players = state.players,
                         selfIndex = state.humanIndex,
                         onSelect = { viewModel.onHumanWolfKill(it) }
@@ -239,9 +239,39 @@ private fun InputArea(
                     )
                 }
                 GameState.Phase.DAY_SPEECH -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column {
+                        // 狼人自爆按钮
+                        val human = state.players.firstOrNull { it.isHuman }
+                        if (human != null && human.role == Role.WEREWOLF && human.isAlive) {
+                            var showExplodeConfirm by remember { mutableStateOf(false) }
+                            Button(
+                                onClick = { showExplodeConfirm = true },
+                                modifier = Modifier.fillMaxWidth().height(36.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            ) {
+                                Text("💥 自爆", fontSize = 14.sp)
+                            }
+                            if (showExplodeConfirm) {
+                                AlertDialog(
+                                    onDismissRequest = { showExplodeConfirm = false },
+                                    title = { Text("⚠️ 确认自爆？") },
+                                    text = { Text("自爆后你将当场出局，跳过所有人发言直接进入黑夜。") },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            showExplodeConfirm = false
+                                            viewModel.onHumanExplode()
+                                        }) { Text("确认自爆", color = MaterialTheme.colorScheme.error) }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showExplodeConfirm = false }) { Text("取消") }
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                         OutlinedTextField(
                             value = inputText,
                             onValueChange = onInputChange,
@@ -301,6 +331,38 @@ private fun TargetSelection(
                 modifier = Modifier.height(40.dp)
             ) {
                 Text("${player.emoji} ${player.index}号")
+            }
+        }
+    }
+}
+
+/**
+ * 目标选择（包含自己，用于狼人自刀）
+ */
+@Composable
+private fun TargetSelectionIncludingSelf(
+    players: List<PlayerInfo>,
+    selfIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val targets = players.filter { it.isAlive }
+    Column {
+        Text("🗡️ 可以刀任何人（包括自己）", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            targets.forEach { player ->
+                val isSelf = player.index == selfIndex
+                Button(
+                    onClick = { onSelect(player.index) },
+                    modifier = Modifier.height(40.dp),
+                    colors = if (isSelf) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    else ButtonDefaults.buttonColors()
+                ) {
+                    Text("${player.emoji} ${player.index}号${if (isSelf) " 🗡️自刀" else ""}")
+                }
             }
         }
     }

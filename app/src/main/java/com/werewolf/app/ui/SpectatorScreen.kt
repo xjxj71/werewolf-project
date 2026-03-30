@@ -195,26 +195,41 @@ private fun SpectatorContent(state: SpectatorUiState.Watching, modifier: Modifie
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
         ) {
             state.players.forEach { p ->
                 val isSpeaking = p.index == state.currentSpeaker
-                val color = when {
-                    !p.isAlive -> MaterialTheme.colorScheme.error
-                    isSpeaking -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.outline
+                val bgColor = when {
+                    !p.isAlive -> MaterialTheme.colorScheme.errorContainer
+                    isSpeaking -> MaterialTheme.colorScheme.tertiaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceVariant
                 }
-                val label = if (isSpeaking) "🎤${p.emoji}${p.index}号" else "${p.emoji}${p.index}号"
-                AssistChip(
-                    onClick = {},
-                    label = {
-                        Text(label, fontSize = 11.sp, color = color,
-                            fontWeight = if (isSpeaking) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal)
-                    },
-                    colors = if (isSpeaking) AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    ) else AssistChipDefaults.assistChipColors()
-                )
+                val textColor = when {
+                    !p.isAlive -> MaterialTheme.colorScheme.onErrorContainer
+                    isSpeaking -> MaterialTheme.colorScheme.onTertiaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = bgColor,
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (isSpeaking) {
+                            Text("🎤", fontSize = 11.sp)
+                        }
+                        Text(
+                            "${p.emoji}${p.index}号",
+                            fontSize = 11.sp,
+                            color = textColor,
+                            fontWeight = if (isSpeaking) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
             }
         }
 

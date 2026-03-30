@@ -39,7 +39,7 @@ class TTSPlayer @Inject constructor(
                 return false
             }
             Log.d("TTSPlayer", "TTS 返回 ${audioBytes.size} 字节")
-            val file = File.createTempFile("tts_", ".mp3")
+            val file = File.createTempFile("tts_", ".wav")
             FileOutputStream(file).use { it.write(audioBytes) }
             tempFile = file
             mediaPlayer = MediaPlayer().apply {
@@ -76,7 +76,7 @@ class TTSPlayer @Inject constructor(
                 return false
             }
             Log.d("TTSPlayer", "TTS 返回 ${audioBytes.size} 字节")
-            val file = File.createTempFile("tts_", ".mp3")
+            val file = File.createTempFile("tts_", ".wav")
             FileOutputStream(file).use { it.write(audioBytes) }
             tempFile = file
 

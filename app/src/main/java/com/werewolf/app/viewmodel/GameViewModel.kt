@@ -36,6 +36,7 @@ sealed class GameUiState {
         val phase: GameState.Phase = GameState.Phase.WOLF_NIGHT,
         val players: List<PlayerInfo> = emptyList(),
         val messages: List<ChatMessage> = emptyList(),
+        val wolfChatMessages: List<ChatMessage> = emptyList(),  // 狼人夜间私聊
         val humanRole: Role? = null,
         val humanIndex: Int = 1,
         val winner: String? = null,
@@ -46,7 +47,8 @@ sealed class GameUiState {
         val isProcessing: Boolean = false,
         val votableTargets: List<PlayerInfo> = emptyList(),
         val deadThisRound: List<PlayerInfo> = emptyList(),
-        val currentSpeaker: Int? = null  // 正在发言的玩家编号
+        val currentSpeaker: Int? = null,  // 正在发言的玩家编号
+        val needsSpeechOrderSelect: Boolean = false  // 警长需要选发言顺序
     ) : GameUiState()
 
     data class GameOver(
@@ -99,6 +101,15 @@ class GameViewModel @Inject constructor(
 
     private var pendingAIVotes = mutableListOf<VoteRecord>()
 
+    /** 狼人夜间私聊消息 */
+    private val wolfChatMessages = mutableListOf<ChatMessage>()
+
+    /** 警长指定的发言起始位置（null=默认顺序） */
+    private var speechOrderStartIndex: Int? = null
+
+    /** 真人警长是否需要选择发言顺序 */
+    private var needsSpeechOrderSelect: Boolean = false
+
     // ========== 游戏配置 ==========
 
     fun selectBoard(boardSize: Int) {
@@ -127,6 +138,7 @@ class GameViewModel @Inject constructor(
                 val human = state.players.firstOrNull { it.isHuman }
 
                 messages.clear()
+                wolfChatMessages.clear()
                 addSystemMessage("📢", "游戏开始！${boardSize}人局")
                 if (human != null) {
                     addSystemMessage("🎲", "你的身份：${human.role.emoji} ${human.role.displayName}")
@@ -182,15 +194,33 @@ class GameViewModel @Inject constructor(
 
     private suspend fun handleWolfNight() {
         addSystemMessage("🌙", "天黑请闭眼...")
-        addSystemMessage("🐺", "狼人请睁眼，选择要刀杀的目标")
+        addSystemMessage("🐺", "狼人请睁眼，开始讨论刀谁...")
 
+        val wolves = engine.state.aliveWolves
+
+        // AI 狼人之间讨论（私聊消息，只有狼人可见）
+        addWolfChat("system", "🐺", "狼人讨论开始...")
+        for (wolf in wolves) {
+            if (wolf.isHuman) continue
+            val persona = personas[wolf.personaId] ?: continue
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    aiEngine.generateSpeech(persona, wolf, engine.state,
+                        wolfChatMessages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                        "你是狼人，和狼队友讨论今晚刀谁。说出你的建议和理由。")
+                }
+                addWolfChat(persona.name, persona.emoji, result.content)
+            } catch (_: Exception) {
+                addWolfChat(persona.name, persona.emoji, "我觉得随便刀一个都行...")
+            }
+        }
+
+        // 真人选择刀谁（允许自刀）
         val human = engine.state.players.firstOrNull { it.isHuman }
         if (human != null && human.role == Role.WEREWOLF) {
-            // 真人是狼人，需要选择目标（允许自刀）
-            updatePlayingState(needsInput = true, inputPrompt = "选择要刀杀的目标（可自刀）")
+            updatePlayingState(needsInput = true, inputPrompt = "和队友讨论完毕，选择要刀杀的目标（可自刀）")
         } else {
-            // AI狼人决策（允许自刀）
-            val wolves = engine.state.aliveWolves
+            // 没有真人狼人，AI 自行决定
             val target = engine.getRandomTargetIncludingSelf(wolves.first().playerIndex)
             engine.wolfKill(target)
             addSystemMessage("🔪", "狼人选择了目标")
@@ -409,13 +439,35 @@ class GameViewModel @Inject constructor(
         if (winners.size == 1) {
             val chiefIndex = winners.first()
             val chief = alivePlayers.first { it.playerIndex == chiefIndex }
-            // 直接设置警长（不用 handlePoliceBadge，那是移交警徽用的）
             chief.isPolice = true
             chief.setHasPoliceBadge(true)
             engine.state.policeChief = chiefIndex
             val persona = personas[chief.personaId]
             val name = persona?.name ?: "${chiefIndex}号"
             addSystemMessage("🏆", "$name 当选警长！投票计1.5票")
+
+            // 警长指定发言顺序（指定起始位置）
+            if (chief.isHuman) {
+                // 真人警长：选择从谁开始发言
+                updatePlayingState(needsInput = true, inputPrompt = "作为警长，指定从谁开始发言")
+                // 标记需要警长选起始位置，实际选择在 onHumanSpeechOrderSelect 处理
+                needsSpeechOrderSelect = true
+            } else {
+                // AI 警长：LLM 决定从谁开始
+                try {
+                    val orderResult = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona!!, chief, engine.state,
+                            "作为警长，请决定从几号玩家开始发言（只说一个数字即可）",
+                            buildSecretInfo(chief))
+                    }
+                    // 尝试从回复中提取数字
+                    val startIdx = "\\d+".toRegex().find(orderResult.content)?.value?.toIntOrNull()
+                    if (startIdx != null && alivePlayers.any { it.playerIndex == startIdx }) {
+                        speechOrderStartIndex = startIdx
+                        addSystemMessage("📋", "警长指定从 ${startIdx}号 开始发言")
+                    }
+                } catch (_: Exception) {}
+            }
         } else {
             addSystemMessage("⚖️", "竞选平票，无人当选警长")
         }
@@ -429,11 +481,26 @@ class GameViewModel @Inject constructor(
         // 12人局首轮：警长竞选
         if (currentBoardSize == 12 && state.currentRound == 1 && state.policeChief == null) {
             handlePoliceElection()
+            // 如果真人警长需要选起始位置，先停下来等
+            if (needsSpeechOrderSelect) {
+                return
+            }
         }
 
         addSystemMessage("☀️", "白天讨论时间，请依次发言")
 
-        val alivePlayers = state.alivePlayers
+        var alivePlayers = state.alivePlayers
+
+        // 警长指定了起始位置，调整发言顺序
+        val startIdx = speechOrderStartIndex
+        if (startIdx != null) {
+            val startPos = alivePlayers.indexOfFirst { it.playerIndex == startIdx }
+            if (startPos > 0) {
+                alivePlayers = alivePlayers.subList(startPos, alivePlayers.size) +
+                        alivePlayers.subList(0, startPos)
+            }
+            speechOrderStartIndex = null // 用完重置
+        }
 
         // 按顺序发言：AI 到真人停下，真人说完后继续剩余 AI
         for (player in alivePlayers) {
@@ -828,6 +895,37 @@ class GameViewModel @Inject constructor(
     }
 
     /**
+     * 真人警长选择发言起始位置
+     */
+    fun onHumanSpeechOrderSelect(startIndex: Int) {
+        viewModelScope.launch {
+            needsSpeechOrderSelect = false
+            speechOrderStartIndex = startIndex
+            addSystemMessage("📋", "你指定从 ${startIndex}号 开始发言")
+            updatePlayingState(needsInput = false)
+            // 继续白天发言流程
+            val alivePlayers = engine.state.alivePlayers
+            val startPos = alivePlayers.indexOfFirst { it.playerIndex == startIndex }
+            val orderedPlayers = if (startPos > 0) {
+                alivePlayers.subList(startPos, alivePlayers.size) + alivePlayers.subList(0, startPos)
+            } else alivePlayers
+            speechOrderStartIndex = null // 用完重置
+
+            addSystemMessage("☀️", "白天讨论时间，请依次发言")
+            // 按顺序发言
+            for (player in orderedPlayers) {
+                if (player.isHuman) {
+                    updatePlayingState(needsInput = true, inputPrompt = "轮到你发言了", currentSpeaker = player.playerIndex)
+                    return@launch
+                }
+                generateAISpeech(player)
+            }
+            engine.advancePhase()
+            processPhase()
+        }
+    }
+
+    /**
      * 真人狼人自爆
      */
     fun onHumanExplode() {
@@ -895,6 +993,12 @@ class GameViewModel @Inject constructor(
         updatePlayingState()
     }
 
+    /** 添加狼人私聊消息 */
+    private fun addWolfChat(sender: String, emoji: String, content: String, isMe: Boolean = false) {
+        wolfChatMessages.add(ChatMessage(sender, emoji, content, isMe = isMe))
+        updatePlayingState()
+    }
+
     private fun updatePlayingState(
         needsInput: Boolean = false,
         inputPrompt: String = "",
@@ -912,17 +1016,19 @@ class GameViewModel @Inject constructor(
             phase = state.currentPhase,
             players = state.players.map { it.toPlayerInfo() },
             messages = messages.toList(),
+            wolfChatMessages = wolfChatMessages.toList(),
             humanRole = human?.role,
             humanIndex = humanPlayerIndex,
             winner = state.winner,
             nightTarget = nightTarget,
             seerResult = seerResult,
-            needsInput = needsInput,
-            inputPrompt = inputPrompt,
+            needsInput = needsInput || needsSpeechOrderSelect,
+            inputPrompt = if (needsSpeechOrderSelect) "作为警长，选择从谁开始发言" else inputPrompt,
             isProcessing = isProcessing,
             votableTargets = votableTargets,
             deadThisRound = deadThisRound,
-            currentSpeaker = currentSpeaker
+            currentSpeaker = currentSpeaker,
+            needsSpeechOrderSelect = needsSpeechOrderSelect
         )
     }
 

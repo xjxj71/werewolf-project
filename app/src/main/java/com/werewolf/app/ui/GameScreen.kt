@@ -210,8 +210,43 @@ private fun InputArea(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            when (state.phase) {
+            // 警长选择发言顺序（优先于 when）
+            if (state.needsSpeechOrderSelect) {
+                Column {
+                    Text("⭐ 作为警长，选择从谁开始发言", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.players.filter { it.isAlive }.forEach { player ->
+                            Button(
+                                onClick = { viewModel.onHumanSpeechOrderSelect(player.index) },
+                                modifier = Modifier.height(40.dp)
+                            ) {
+                                Text("${player.emoji} ${player.index}号 开始")
+                            }
+                        }
+                    }
+                }
+            } else when (state.phase) {
                 GameState.Phase.WOLF_NIGHT -> {
+                    val human = state.players.firstOrNull { it.isHuman }
+                    // 狼人私聊消息区（仅狼人可见）
+                    if (human != null && human.role == Role.WEREWOLF && state.wolfChatMessages.isNotEmpty()) {
+                        Column(modifier = Modifier.heightIn(max = 120.dp)) {
+                            Text("🐺 狼人讨论", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error)
+                            state.wolfChatMessages.forEach { msg ->
+                                Text(
+                                    "${msg.emoji} ${msg.sender}: ${msg.content}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                    }
                     TargetSelectionIncludingSelf(
                         players = state.players,
                         selfIndex = state.humanIndex,

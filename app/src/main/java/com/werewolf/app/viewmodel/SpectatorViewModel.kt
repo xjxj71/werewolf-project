@@ -90,11 +90,29 @@ class SpectatorViewModel @Inject constructor(
 
     private suspend fun processWolfNight() {
         addSystem("🌙", "天黑请闭眼...")
-        addSystem("🐺", "狼人请睁眼，选择要刀杀的目标")
+        addSystem("🐺", "狼人请睁眼，开始讨论...")
         delay((1000 / speedMultiplier).toLong())
 
         val wolves = engine.state.aliveWolves
         if (wolves.isNotEmpty()) {
+            // AI 狼人讨论
+            addSystem("💬", "狼人讨论（私聊）")
+            for (wolf in wolves) {
+                val persona = personas[wolf.personaId] ?: continue
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, wolf, engine.state,
+                            messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                            "你是狼人，和狼队友讨论今晚刀谁。说出你的建议。")
+                    }
+                    addChat(persona.name, persona.emoji, "【狼聊】${result.content}")
+                } catch (_: Exception) {
+                    addChat(persona.name, persona.emoji, "【狼聊】我觉得随便刀一个吧...")
+                }
+                delay((600 / speedMultiplier).toLong())
+            }
+
+            // 狼人选择刀人目标
             val wolf = wolves.first()
             val target = engine.getRandomTargetIncludingSelf(wolf.playerIndex)
             engine.wolfKill(target)
@@ -102,9 +120,9 @@ class SpectatorViewModel @Inject constructor(
             val persona = personas[wolf.personaId]
             val name = persona?.name ?: "${wolf.playerIndex}号"
             if (target == wolf.playerIndex) {
-                addSystem("🐺", "${wolf.playerIndex}号 $name 选择自刀 ${target}号 🗡️")
+                addSystem("🔪", "${wolf.playerIndex}号 $name 选择自刀 ${target}号 🗡️")
             } else {
-                addSystem("🐺", "${wolf.playerIndex}号 $name 选择刀杀 ${target}号")
+                addSystem("🔪", "${wolf.playerIndex}号 $name 选择刀杀 ${target}号")
             }
         }
         engine.advancePhase()
@@ -236,6 +254,11 @@ class SpectatorViewModel @Inject constructor(
     }
 
     private suspend fun processDaySpeech() {
+        // 12人局首日：警长竞选
+        if (engine.state.boardConfig.totalPlayers == 12 && engine.state.currentRound == 1 && engine.state.policeChief == null) {
+            handlePoliceElection()
+        }
+
         addSystem("☀️", "白天讨论，依次发言")
         delay((500 / speedMultiplier).toLong())
 
@@ -360,6 +383,92 @@ class SpectatorViewModel @Inject constructor(
         }
         engine.advancePhase()
         processPhase()
+    }
+
+    /**
+     * 观战模式警长竞选
+     */
+    private suspend fun handlePoliceElection() {
+        addSystem("⭐", "=== 警长竞选 ===")
+        delay((500 / speedMultiplier).toLong())
+
+        val alivePlayers = engine.state.alivePlayers
+
+        // AI 随机参选
+        val candidates = mutableListOf<Player>()
+        for (player in alivePlayers) {
+            if (Math.random() < 0.4) {
+                candidates.add(player)
+                val persona = personas[player.personaId]
+                val name = persona?.name ?: "${player.playerIndex}号"
+                addSystem("⭐", "$name 参选警长")
+            }
+        }
+
+        if (candidates.size < 2) {
+            addSystem("🤷", "参选人数不足，无人当选警长")
+            delay((500 / speedMultiplier).toLong())
+            return
+        }
+
+        // 竞选宣言
+        for (cand in candidates) {
+            val persona = personas[cand.personaId]
+            if (persona != null) {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, cand, engine.state,
+                            "你是参选警长的候选人，发表竞选宣言",
+                            buildSecretInfo(cand))
+                    }
+                    addChat(persona.name, persona.emoji, "【竞选】${result.content}")
+                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                } catch (_: Exception) {}
+                delay((600 / speedMultiplier).toLong())
+            }
+        }
+
+        // 投票
+        addSystem("🗳️", "投票选举警长")
+        delay((300 / speedMultiplier).toLong())
+        val electionVotes = mutableMapOf<Int, Int>()
+        for (voter in alivePlayers) {
+            val others = candidates.filter { it.playerIndex != voter.playerIndex }
+            if (others.isNotEmpty()) {
+                electionVotes[voter.playerIndex] = others.random().playerIndex
+            }
+        }
+
+        val voteCounts = electionVotes.values.groupingBy { it }.eachCount()
+        val maxVotes = voteCounts.maxByOrNull { it.value }?.value ?: 0
+        val winners = voteCounts.filter { it.value == maxVotes }.keys.toList()
+
+        if (winners.size == 1) {
+            val chiefIndex = winners.first()
+            val chief = alivePlayers.first { it.playerIndex == chiefIndex }
+            chief.isPolice = true
+            chief.setHasPoliceBadge(true)
+            engine.state.policeChief = chiefIndex
+            val persona = personas[chief.playerIndex.toString()] ?: personas[chief.personaId]
+            val name = persona?.name ?: "${chiefIndex}号"
+            addSystem("🏆", "$name 当选警长！")
+
+            // AI 警长指定发言顺序
+            try {
+                val orderResult = withContext(Dispatchers.IO) {
+                    aiEngine.generateSpeech(persona ?: return@withContext null, chief, engine.state,
+                        "作为警长，指定从几号开始发言（只说一个数字）",
+                        buildSecretInfo(chief))
+                }
+                val startIdx = "\\d+".toRegex().find(orderResult?.content ?: "")?.value?.toIntOrNull()
+                if (startIdx != null && alivePlayers.any { it.playerIndex == startIdx }) {
+                    addSystem("📋", "警长指定从 ${startIdx}号 开始发言")
+                }
+            } catch (_: Exception) {}
+        } else {
+            addSystem("⚖️", "竞选平票，无人当选警长")
+        }
+        delay((500 / speedMultiplier).toLong())
     }
 
     private suspend fun processPKVoting() {

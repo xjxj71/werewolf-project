@@ -387,18 +387,20 @@ class SpectatorViewModel @Inject constructor(
         processPhase()
     }
 
-    private fun handleGameOver() {
+    private suspend fun handleGameOver() {
         val state = engine.state
         val winnerText = if (state.winner == "wolf") "🐺 狼人胜利！" else "😇 好人胜利！"
         addSystem("🏆", winnerText)
 
-        // 记录观战对局到战绩
+        // 记录观战对局到战绩（Room 操作需在 IO 线程）
         try {
-            gameRepository.saveSpectatorResult(
-                boardSize = state.players.size,
-                winner = state.winner ?: "good",
-                rounds = state.currentRound
-            )
+            withContext(Dispatchers.IO) {
+                gameRepository.saveSpectatorResult(
+                    boardSize = state.players.size,
+                    winner = state.winner ?: "good",
+                    rounds = state.currentRound
+                )
+            }
             addSystem("💾", "对局已保存到战绩")
         } catch (e: Exception) {
             addSystem("⚠️", "保存战绩失败: ${e.message}")

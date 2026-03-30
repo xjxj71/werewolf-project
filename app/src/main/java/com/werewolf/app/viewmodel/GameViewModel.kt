@@ -186,12 +186,12 @@ class GameViewModel @Inject constructor(
 
         val human = engine.state.players.firstOrNull { it.isHuman }
         if (human != null && human.role == Role.WEREWOLF) {
-            // 真人是狼人，需要选择目标
-            updatePlayingState(needsInput = true, inputPrompt = "选择要刀杀的目标")
+            // 真人是狼人，需要选择目标（允许自刀）
+            updatePlayingState(needsInput = true, inputPrompt = "选择要刀杀的目标（可自刀）")
         } else {
-            // AI狼人决策
+            // AI狼人决策（允许自刀）
             val wolves = engine.state.aliveWolves
-            val target = engine.getRandomTarget(wolves.first().playerIndex)
+            val target = engine.getRandomTargetIncludingSelf(wolves.first().playerIndex)
             engine.wolfKill(target)
             addSystemMessage("🔪", "狼人选择了目标")
             advancePhase()

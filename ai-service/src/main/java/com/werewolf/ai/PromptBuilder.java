@@ -115,9 +115,8 @@ public class PromptBuilder {
         String result = template;
         for (Map.Entry<String, String> entry : variables.entrySet()) {
             String value = entry.getValue() != null ? entry.getValue() : "";
-            // 支持 {{var}} 和 {var} 两种格式
+            // 仅使用 {{var}} 格式，避免与 JSON 的 {} 冲突
             result = result.replace("{{" + entry.getKey() + "}}", value);
-            result = result.replace("{" + entry.getKey() + "}", value);
         }
         return result;
     }

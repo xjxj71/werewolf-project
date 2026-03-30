@@ -14,6 +14,8 @@ public interface GameDao {
     List<GameSessionEntity> getPlayingGames();
     @Query("SELECT * FROM game_session WHERE status = 'finished' ORDER BY finishedAt DESC LIMIT :limit")
     List<GameSessionEntity> getFinishedGames(int limit);
+
+    // 全部（兼容旧数据 gameMode 可能为 null）
     @Query("SELECT * FROM game_session WHERE status = 'finished' ORDER BY finishedAt DESC")
     List<GameSessionEntity> getAllFinishedGames();
     @Query("SELECT COUNT(*) FROM game_session WHERE status = 'finished'")
@@ -22,6 +24,16 @@ public interface GameDao {
     int getWinCountByCamp(String camp);
     @Query("SELECT humanRole, COUNT(*) as total, SUM(CASE WHEN winnerCamp = humanRole THEN 1 ELSE 0 END) as wins FROM game_session WHERE status = 'finished' GROUP BY humanRole")
     List<RoleStats> getStatsByRole();
+
+    // 按模式筛选
+    @Query("SELECT * FROM game_session WHERE status = 'finished' AND (gameMode = :mode OR (gameMode IS NULL AND :mode = 'human')) ORDER BY finishedAt DESC")
+    List<GameSessionEntity> getFinishedGamesByMode(String mode);
+    @Query("SELECT COUNT(*) FROM game_session WHERE status = 'finished' AND (gameMode = :mode OR (gameMode IS NULL AND :mode = 'human'))")
+    int getTotalByMode(String mode);
+    @Query("SELECT COUNT(*) FROM game_session WHERE status = 'finished' AND winnerCamp = :camp AND (gameMode = :mode OR (gameMode IS NULL AND :mode = 'human'))")
+    int getWinCountByCampAndMode(String camp, String mode);
+    @Query("SELECT humanRole, COUNT(*) as total, SUM(CASE WHEN winnerCamp = humanRole THEN 1 ELSE 0 END) as wins FROM game_session WHERE status = 'finished' AND (gameMode = :mode OR (gameMode IS NULL AND :mode = 'human')) GROUP BY humanRole")
+    List<RoleStats> getStatsByRoleAndMode(String mode);
 
     // ========== GamePlayer ==========
     @Insert void insertPlayers(List<GamePlayerEntity> players);

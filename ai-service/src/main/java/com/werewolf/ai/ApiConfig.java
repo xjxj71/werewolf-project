@@ -2,25 +2,34 @@ package com.werewolf.ai;
 
 /**
  * API 配置
- * 默认接入 OpenRouter，使用 mimo-v2-pro 做 LLM
+ * LLM: 默认智谱 GLM-4.7
+ * TTS: 默认小米 MiMo + mimo-v2-tts
+ * 所有参数均可通过设置页覆盖
  */
 public class ApiConfig {
-    // LLM 默认值 — OpenRouter
-    private String llmModelId = "xiaomi/mimo-v2-pro";
-    private String llmApiUrl = "https://openrouter.ai/api/v1/chat/completions";
+    // 默认值
+    public static final String DEFAULT_LLM_MODEL_ID = "glm-4.7";
+    public static final String DEFAULT_LLM_API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions";
+    public static final String DEFAULT_TTS_MODEL_ID = "mimo-v2-tts";
+    public static final String DEFAULT_TTS_API_URL = "https://api.xiaomimimo.com/v1/chat/completions";
+
+    // 可配置字段（有默认值）
+    private String llmModelId = DEFAULT_LLM_MODEL_ID;
+    private String llmApiUrl = DEFAULT_LLM_API_URL;
     private String llmApiKey = "";
 
-    // TTS 默认值（可选，不填则纯文字模式）
-    private String ttsModelId = "mimo-v2-tts";
-    private String ttsApiUrl = "";
+    private String ttsModelId = DEFAULT_TTS_MODEL_ID;
+    private String ttsApiUrl = DEFAULT_TTS_API_URL;
     private String ttsApiKey = "";
 
-    private int maxTokens = 500;
+    private int maxTokens = 2048;
     private float temperature = 0.8f;
-    private boolean testPassed = false;       // LLM 测试通过
-    private boolean ttsTestPassed = false;    // TTS 测试通过
+    private boolean testPassed = false;
+    private boolean ttsTestPassed = false;
 
     public ApiConfig() {}
+
+    // ========== LLM ==========
 
     public String getLlmModelId() { return llmModelId; }
     public void setLlmModelId(String llmModelId) { this.llmModelId = llmModelId; }
@@ -31,6 +40,8 @@ public class ApiConfig {
     public String getLlmApiKey() { return llmApiKey; }
     public void setLlmApiKey(String llmApiKey) { this.llmApiKey = llmApiKey; }
 
+    // ========== TTS ==========
+
     public String getTtsModelId() { return ttsModelId; }
     public void setTtsModelId(String ttsModelId) { this.ttsModelId = ttsModelId; }
 
@@ -40,41 +51,38 @@ public class ApiConfig {
     public String getTtsApiKey() { return ttsApiKey; }
     public void setTtsApiKey(String ttsApiKey) { this.ttsApiKey = ttsApiKey; }
 
+    // ========== 通用 ==========
+
     public int getMaxTokens() { return maxTokens; }
     public void setMaxTokens(int maxTokens) { this.maxTokens = maxTokens; }
 
     public float getTemperature() { return temperature; }
     public void setTemperature(float temperature) { this.temperature = temperature; }
 
-    /**
-     * LLM 配置是否完整可用
-     */
-    public boolean isValid() {
-        return llmModelId != null && !llmModelId.isEmpty()
-            && llmApiUrl != null && !llmApiUrl.isEmpty()
-            && llmApiKey != null && !llmApiKey.isEmpty();
-    }
-
-    /**
-     * TTS 是否已配置
-     */
-    public boolean isTtsConfigured() {
-        return ttsModelId != null && !ttsModelId.isEmpty()
-            && ttsApiUrl != null && !ttsApiUrl.isEmpty()
-            && ttsApiKey != null && !ttsApiKey.isEmpty();
-    }
-
-    /**
-     * LLM 测试是否通过
-     */
     public boolean isTestPassed() { return testPassed; }
     public void setTestPassed(boolean testPassed) { this.testPassed = testPassed; }
 
-    /**
-     * TTS 测试是否通过
-     */
     public boolean isTtsTestPassed() { return ttsTestPassed; }
     public void setTtsTestPassed(boolean ttsTestPassed) { this.ttsTestPassed = ttsTestPassed; }
+
+    // ========== 状态判断 ==========
+
+    /** LLM 配置是否完整（API Key 非空） */
+    public boolean isValid() {
+        return llmApiKey != null && !llmApiKey.isEmpty();
+    }
+
+    /** TTS 是否已配置（API Key 非空） */
+    public boolean isTtsConfigured() {
+        return ttsApiKey != null && !ttsApiKey.isEmpty();
+    }
+
+    /**
+     * TTS 是否就绪（未配置则纯文字模式，配置了必须测试通过）
+     */
+    public boolean isTtsReady() {
+        return !isTtsConfigured() || ttsTestPassed;
+    }
 
     /**
      * LLM 是否就绪（配置完整 + 测试通过）
@@ -84,16 +92,25 @@ public class ApiConfig {
     }
 
     /**
-     * TTS 是否就绪（未配置则视为就绪，配置了必须测试通过）
-     */
-    public boolean isTtsReady() {
-        return !isTtsConfigured() || ttsTestPassed;
-    }
-
-    /**
-     * 整体是否可以开始游戏：LLM 就绪 + TTS 就绪
+     * 整体是否可以开始游戏
      */
     public boolean isReady() {
         return isLlmReady() && isTtsReady();
+    }
+
+    /**
+     * 重置 LLM 为默认配置
+     */
+    public void resetLlmDefaults() {
+        this.llmModelId = DEFAULT_LLM_MODEL_ID;
+        this.llmApiUrl = DEFAULT_LLM_API_URL;
+    }
+
+    /**
+     * 重置 TTS 为默认配置
+     */
+    public void resetTtsDefaults() {
+        this.ttsModelId = DEFAULT_TTS_MODEL_ID;
+        this.ttsApiUrl = DEFAULT_TTS_API_URL;
     }
 }

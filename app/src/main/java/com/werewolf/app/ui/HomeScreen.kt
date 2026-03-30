@@ -17,8 +17,8 @@ fun HomeScreen(navController: NavController) {
     // 检查是否有存档
     val hasSave = remember {
         try {
-            val prefs = context.getSharedPreferences("werewolf.db", android.content.Context.MODE_PRIVATE)
-            false // Room 数据库中的存档检查简化处理
+            val prefs = context.getSharedPreferences("werewolf_save", android.content.Context.MODE_PRIVATE)
+            prefs.contains("save_version")
         } catch (_: Exception) { false }
     }
 
@@ -55,14 +55,37 @@ fun HomeScreen(navController: NavController) {
 
         Spacer(modifier = Modifier.height(32.dp))
 
-        Row(
+        // 2×2 按钮网格，避免一行四个按钮被挤压变形
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(onClick = { navController.navigate("role_guide") }) { Text("📖 角色") }
-            OutlinedButton(onClick = { navController.navigate("game_stats") }) { Text("📊 战绩") }
-            OutlinedButton(onClick = { navController.navigate("persona_editor") }) { Text("🎭 人设") }
-            OutlinedButton(onClick = { navController.navigate("settings") }) { Text("⚙️ 设置") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { navController.navigate("role_guide") },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) { Text("📖 角色") }
+                OutlinedButton(
+                    onClick = { navController.navigate("game_stats") },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) { Text("📊 战绩") }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { navController.navigate("persona_editor") },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) { Text("🎭 人设") }
+                OutlinedButton(
+                    onClick = { navController.navigate("settings") },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) { Text("⚙️ 设置") }
+            }
         }
     }
 }

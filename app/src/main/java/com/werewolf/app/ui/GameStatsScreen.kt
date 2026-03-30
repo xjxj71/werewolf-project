@@ -23,6 +23,9 @@ fun GameStatsScreen(
 ) {
     val results by viewModel.results.collectAsState()
     val stats by viewModel.stats.collectAsState()
+    val selectedMode by viewModel.selectedMode.collectAsState()
+    val humanTotal by viewModel.humanTotal.collectAsState()
+    val spectatorTotal by viewModel.spectatorTotal.collectAsState()
 
     Scaffold(
         topBar = {
@@ -36,84 +39,121 @@ fun GameStatsScreen(
             )
         }
     ) { padding ->
-        if (results.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("📊", fontSize = 48.sp)
-                    Spacer(Modifier.height(16.dp))
-                    Text("还没有对战记录", style = MaterialTheme.typography.titleMedium)
-                    Text("去玩一局吧！", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding)
+        ) {
+            // 模式切换 Tab
+            TabRow(selectedTabIndex = if (selectedMode == "human") 0 else 1) {
+                Tab(
+                    selected = selectedMode == "human",
+                    onClick = { viewModel.selectMode("human") },
+                    text = { Text("🎮 真人模式 ($humanTotal)") }
+                )
+                Tab(
+                    selected = selectedMode == "spectator",
+                    onClick = { viewModel.selectMode("spectator") },
+                    text = { Text("👁️ 观战模式 ($spectatorTotal)") }
+                )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // 总览
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("总览", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                StatItem("总局数", "${stats.totalGames}")
-                                StatItem("胜率", "${stats.winRate}%")
-                            }
-                        }
+
+            if (results.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("📊", fontSize = 48.sp)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            if (selectedMode == "human") "还没有真人对战记录" else "还没有观战记录",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            if (selectedMode == "human") "去玩一局吧！" else "去观战一局吧！",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-
-                // 按角色
-                if (stats.byRole.isNotEmpty()) {
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // 总览
                     item {
-                        Text("按角色", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    }
-                    items(stats.byRole.toList()) { (roleName, pair) ->
-                        val (total, wins) = pair
-                        val rate = if (total > 0) wins * 100 / total else 0
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(roleName, fontWeight = FontWeight.Bold)
-                                Text("${total}局 · ${wins}胜 · ${rate}%")
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("总览", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    StatItem("总局数", "${stats.totalGames}")
+                                    if (selectedMode == "human") {
+                                        StatItem("胜率", "${stats.winRate}%")
+                                    } else {
+                                        StatItem("狼胜", "${results.count { it.winner.contains("狼人") }}")
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                // 历史对局
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    Text("历史对局", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                }
-                items(results) { stat ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(stat.date, style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    if (stat.isWin) "✅ 胜利" else "❌ 失败",
-                                    color = if (stat.isWin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold
-                                )
+                    // 按角色（仅真人模式）
+                    if (selectedMode == "human" && stats.byRole.isNotEmpty()) {
+                        item {
+                            Text("按角色", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        }
+                        items(stats.byRole.toList()) { (roleName, pair) ->
+                            val (total, wins) = pair
+                            val rate = if (total > 0) wins * 100 / total else 0
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(roleName, fontWeight = FontWeight.Bold)
+                                    Text("${total}局 · ${wins}胜 · ${rate}%")
+                                }
                             }
-                            Text("${stat.boardSize}人局 · ${stat.playerRoleName} · ${stat.winner} · ${stat.rounds}轮")
+                        }
+                    }
+
+                    // 历史对局
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        Text("历史对局", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(results) { stat ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(stat.date, style = MaterialTheme.typography.bodySmall)
+                                    if (stat.gameMode == "spectator") {
+                                        Text(
+                                            stat.winner,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    } else {
+                                        Text(
+                                            if (stat.isWin) "✅ 胜利" else "❌ 失败",
+                                            color = if (stat.isWin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Text("${stat.boardSize}人局 · ${stat.playerRoleName} · ${stat.winner} · ${stat.rounds}轮")
+                            }
                         }
                     }
                 }

@@ -65,6 +65,9 @@ public class GameState {
     /** 胜利阵营 "wolf" / "good"，游戏未结束时为null */
     private String winner;
 
+    /** PK 候选人玩家编号列表（平票进入 PK 的玩家） */
+    private List<Integer> pkCandidates;
+
     /** 游戏开始时间戳（毫秒） */
     private long startedAt;
 
@@ -283,5 +286,13 @@ public class GameState {
 
     public void setWitchPoisonTarget(Integer witchPoisonTarget) {
         this.witchPoisonTarget = witchPoisonTarget;
+    }
+
+    public List<Integer> getPkCandidates() {
+        return pkCandidates;
+    }
+
+    public void setPkCandidates(List<Integer> pkCandidates) {
+        this.pkCandidates = pkCandidates;
     }
 }

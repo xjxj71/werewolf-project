@@ -105,7 +105,7 @@ private fun PlayingScreen(
                 .padding(padding)
         ) {
             // 玩家状态栏
-            PlayerStatusBar(players = state.players)
+            PlayerStatusBar(players = state.players, currentSpeaker = state.currentSpeaker)
 
             // 聊天消息区
             LazyColumn(
@@ -155,7 +155,7 @@ private fun PlayingScreen(
 }
 
 @Composable
-private fun PlayerStatusBar(players: List<PlayerInfo>) {
+private fun PlayerStatusBar(players: List<PlayerInfo>, currentSpeaker: Int? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -163,21 +163,27 @@ private fun PlayerStatusBar(players: List<PlayerInfo>) {
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
         players.forEach { player ->
+            val isSpeaking = player.index == currentSpeaker
             val color = when {
                 !player.isAlive -> MaterialTheme.colorScheme.error
+                isSpeaking -> MaterialTheme.colorScheme.tertiary
                 player.isHuman -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.outline
             }
-            val label = "${player.emoji}${player.index}号"
+            val label = if (isSpeaking) "🎤${player.emoji}${player.index}号" else "${player.emoji}${player.index}号"
             AssistChip(
                 onClick = {},
                 label = {
                     Text(
                         label,
                         fontSize = 12.sp,
-                        color = color
+                        color = color,
+                        fontWeight = if (isSpeaking) FontWeight.Bold else FontWeight.Normal
                     )
-                }
+                },
+                colors = if (isSpeaking) AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                ) else AssistChipDefaults.assistChipColors()
             )
         }
     }

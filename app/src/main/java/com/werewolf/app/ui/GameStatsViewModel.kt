@@ -16,23 +16,45 @@ class GameStatsViewModel @Inject constructor(
     private val repository: GameRepository
 ) : ViewModel() {
 
+    private val _selectedMode = MutableStateFlow("human")
+    val selectedMode: StateFlow<String> = _selectedMode
+
     private val _results = MutableStateFlow<List<GameResult>>(emptyList())
     val results: StateFlow<List<GameResult>> = _results
 
     private val _stats = MutableStateFlow(RoleStatsData())
     val stats: StateFlow<RoleStatsData> = _stats
 
+    private val _humanTotal = MutableStateFlow(0)
+    val humanTotal: StateFlow<Int> = _humanTotal
+
+    private val _spectatorTotal = MutableStateFlow(0)
+    val spectatorTotal: StateFlow<Int> = _spectatorTotal
+
     init {
         refresh()
     }
 
+    fun selectMode(mode: String) {
+        _selectedMode.value = mode
+        refreshStats(mode)
+    }
+
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
-            _results.value = repository.getAllResults()
+            _humanTotal.value = repository.getTotalByMode("human")
+            _spectatorTotal.value = repository.getTotalByMode("spectator")
+            refreshStats(_selectedMode.value)
+        }
+    }
+
+    private fun refreshStats(mode: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _results.value = repository.getResultsByMode(mode)
             _stats.value = RoleStatsData(
-                totalGames = repository.getTotalGames(),
-                winRate = repository.getWinRate(),
-                byRole = repository.getStatsByRole()
+                totalGames = repository.getTotalByMode(mode),
+                winRate = repository.getWinRateByMode(mode),
+                byRole = repository.getStatsByRoleAndMode(mode)
             )
         }
     }

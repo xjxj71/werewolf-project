@@ -45,7 +45,8 @@ sealed class GameUiState {
         val inputPrompt: String = "",
         val isProcessing: Boolean = false,
         val votableTargets: List<PlayerInfo> = emptyList(),
-        val deadThisRound: List<PlayerInfo> = emptyList()
+        val deadThisRound: List<PlayerInfo> = emptyList(),
+        val currentSpeaker: Int? = null  // 正在发言的玩家编号
     ) : GameUiState()
 
     data class GameOver(
@@ -139,6 +140,7 @@ class GameViewModel @Inject constructor(
                         boardType = "$boardSize"
                         humanPlayerId = human?.playerIndex ?: 1
                         humanRole = human?.role?.name ?: "VILLAGER"
+                        gameMode = "human"
                         status = "playing"
                         createdAt = System.currentTimeMillis()
                     }
@@ -382,13 +384,13 @@ class GameViewModel @Inject constructor(
         val electionVotes = mutableMapOf<Int, Int>() // voterIndex -> candidateIndex
         for (voter in alivePlayers) {
             if (voter.isHuman) {
-                // 真人投票
+                // 真人投票 — 简化处理：自动投给非自己的随机候选人
+                // TODO: 实现真人警长投票 UI（需要 submitPoliceVote 方法）
                 val targetCandidates = candidates.filter { it.playerIndex != voter.playerIndex }
                 if (targetCandidates.isNotEmpty()) {
-                    updatePlayingState(needsInput = true, inputPrompt = "投票选警长")
-                    // 简化：自动投第一个非自己的候选人
-                    val vote = targetCandidates.first().playerIndex
+                    val vote = targetCandidates.random().playerIndex
                     electionVotes[voter.playerIndex] = vote
+                    addSystemMessage("🗳️", "你投了 ${vote}号 参选警长")
                 }
             } else {
                 // AI 随机投给候选人
@@ -433,29 +435,17 @@ class GameViewModel @Inject constructor(
 
         val alivePlayers = state.alivePlayers
 
-        // AI玩家依次发言
+        // 按顺序发言：AI 到真人停下，真人说完后继续剩余 AI
         for (player in alivePlayers) {
             if (player.isHuman) {
-                // 真人玩家发言
-                updatePlayingState(needsInput = true, inputPrompt = "轮到你发言了")
+                // 轮到真人发言，等待用户输入
+                updatePlayingState(needsInput = true, inputPrompt = "轮到你发言了", currentSpeaker = player.playerIndex)
                 return
             }
-
-            val persona = personas[player.personaId]
-            if (persona != null) {
-                updatePlayingState(isProcessing = true)
-                val result = withContext(Dispatchers.IO) {
-                    aiEngine.generateSpeech(persona, player, engine.state,
-                        messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                        buildSecretInfo(player))
-                }
-                addChatMessage(persona.name, persona.emoji, result.content)
-                // 语音播报
-                playTTS(result.content, persona.voiceId)
-            }
+            generateAISpeech(player)
         }
 
-        // 所有发言完毕，进入投票
+        // 所有发言完毕（纯 AI 模式），进入投票
         engine.advancePhase()
         processPhase()
     }
@@ -467,7 +457,7 @@ class GameViewModel @Inject constructor(
 
         val alivePlayers = engine.state.alivePlayers
 
-        // 先收集所有 AI 投票
+        // 先收集所有 AI 投票（遍历全部 alivePlayers，不遗漏任何 AI）
         pendingAIVotes.clear()
         for (player in alivePlayers) {
             if (!player.isHuman) {
@@ -515,7 +505,13 @@ class GameViewModel @Inject constructor(
             allVotes.addAll(pendingAIVotes)
             pendingAIVotes.clear()
 
-            processVotes(allVotes)
+            // 根据当前阶段决定走普通投票还是 PK 投票
+            if (engine.state.currentPhase == GameState.Phase.PK_VOTING) {
+                val pkCandidates = engine.state.players.filter { it.isAlive() }
+                processPKVotes(allVotes, pkCandidates)
+            } else {
+                processVotes(allVotes)
+            }
         }
     }
 
@@ -523,6 +519,9 @@ class GameViewModel @Inject constructor(
         val result = engine.handleVotes(votes)
 
         if (result.isTied) {
+            // 存储 PK 候选人
+            val pkPlayerIndices = result.topCandidates.map { it.playerIndex }
+            engine.state.pkCandidates = pkPlayerIndices
             val candidates = result.topCandidates.joinToString("、") { "${it.playerIndex}号" }
             addSystemMessage("⚖️", "平票！$candidates 进入PK")
 
@@ -570,22 +569,34 @@ class GameViewModel @Inject constructor(
 
     private suspend fun handlePKSpeech() {
         addSystemMessage("⚔️", "PK发言阶段 — 平票选手各发言一轮")
-        // PK 候选人（平票的人）依次发言
-        val pkCandidates = engine.state.players.filter { it.isAlive() }
-        // 简化：所有人快速发言一轮
-        for (player in pkCandidates) {
+
+        // 从 GameState 获取 PK 候选人
+        val pkIndices = engine.state.pkCandidates
+        if (pkIndices.isNullOrEmpty()) {
+            // 没有 PK 候选人，跳过
+            engine.nextPhase()
+            processPhase()
+            return
+        }
+
+        val pkPlayers = engine.state.players.filter { it.playerIndex in pkIndices && it.isAlive() }
+
+        for (player in pkPlayers) {
             if (!player.isHuman) {
                 val persona = personas[player.personaId]
                 if (persona != null) {
+                    updatePlayingState(isProcessing = true, currentSpeaker = player.playerIndex)
                     val result = withContext(Dispatchers.IO) {
                         aiEngine.generateSpeech(persona, player, engine.state,
                             messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
                             "PK发言，为自己辩护")
                     }
                     addChatMessage(persona.name, persona.emoji, "【PK】${result.content}")
+                    playTTS(result.content, persona.voiceId)
+                    updatePlayingState(currentSpeaker = null)
                 }
             } else {
-                updatePlayingState(needsInput = true, inputPrompt = "PK发言")
+                updatePlayingState(needsInput = true, inputPrompt = "PK发言", currentSpeaker = player.playerIndex)
                 return
             }
         }
@@ -595,11 +606,100 @@ class GameViewModel @Inject constructor(
     }
 
     private suspend fun handlePKVoting() {
-        addSystemMessage("🗳️", "PK投票阶段 — 只能投PK候选人")
-        // 简化：重新投票，处理平票
-        engine.nextPhase() // 回到 VOTING 的下一个阶段（进入下一夜）
-        addSystemMessage("🤷", "PK仍平票，无人出局")
-        processPhase()
+        addSystemMessage("🗳️", "PK投票阶段 — 非PK玩家投票淘汰PK候选人")
+
+        val pkIndices = engine.state.pkCandidates
+        if (pkIndices.isNullOrEmpty()) {
+            engine.nextPhase()
+            processPhase()
+            return
+        }
+
+        // PK 候选人不能投票，非 PK 的存活玩家投票
+        val pkSet = pkIndices.toSet()
+        val voters = engine.state.alivePlayers.filter { it.playerIndex !in pkSet }
+        val pkPlayers = engine.state.players.filter { it.playerIndex in pkSet && it.isAlive() }
+
+        if (pkPlayers.size <= 1 || voters.isEmpty()) {
+            // 只剩一个 PK 候选人或没人能投票，跳过
+            engine.nextPhase()
+            processPhase()
+            return
+        }
+
+        // 收集 AI 投票（只能投 PK 候选人）
+        pendingAIVotes.clear()
+        for (voter in voters) {
+            if (!voter.isHuman) {
+                val persona = personas[voter.personaId]
+                val target = if (persona != null) {
+                    withContext(Dispatchers.IO) {
+                        aiEngine.decideVote(persona, voter, engine.state,
+                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
+                    }
+                } else {
+                    pkPlayers.random().playerIndex
+                }
+                // 确保投的是 PK 候选人
+                val validTarget = if (target in pkSet) target else pkPlayers.random().playerIndex
+                pendingAIVotes.add(VoteRecord().apply {
+                    voterIndex = voter.playerIndex
+                    this.targetIndex = validTarget
+                })
+            }
+        }
+
+        // 真人投票
+        val human = voters.firstOrNull { it.isHuman }
+        if (human != null) {
+            updatePlayingState(
+                needsInput = true,
+                inputPrompt = "PK投票 — 选出要淘汰的PK选手",
+                votableTargets = pkPlayers.map { it.toPlayerInfo() }
+            )
+        } else {
+            // 无真人，直接结算
+            processPKVotes(pendingAIVotes.toList(), pkPlayers)
+        }
+    }
+
+    private suspend fun processPKVotes(votes: List<VoteRecord>, candidates: List<Player>) {
+        val result = engine.handlePKVotes(votes, candidates)
+        if (result.isTied) {
+            addSystemMessage("🤷", "PK仍平票，无人出局，进入黑夜")
+            // 再次平票，直接进入黑夜
+            engine.state.pkCandidates = null
+            engine.advancePhase()
+            processPhase()
+        } else if (result.topCandidates.isNotEmpty()) {
+            val votedOut = result.topCandidates.first()
+            addSystemMessage("💀", "${votedOut.playerIndex}号 ${votedOut.role.displayName} 被PK投票出局")
+            engine.state.pkCandidates = null
+
+            // 检查猎人
+            if (votedOut.role == Role.HUNTER && !engine.state.isGameOver) {
+                addSystemMessage("🔫", "猎人可以开枪带走一人")
+                if (votedOut.isHuman) {
+                    updatePlayingState(needsInput = true, inputPrompt = "选择开枪目标")
+                    return
+                }
+                val target = engine.getRandomTarget(votedOut.playerIndex)
+                engine.hunterShoot(votedOut.playerIndex, target)
+            }
+
+            if (engine.state.isGameOver) {
+                handleGameOver()
+                return
+            }
+
+            engine.advancePhase()
+            processPhase()
+        } else {
+            addSystemMessage("🤷", "PK投票无人出局")
+            engine.state.pkCandidates = null
+            engine.advancePhase()
+            processPhase()
+        }
     }
 
     // ========== 游戏结束 ==========
@@ -709,27 +809,16 @@ class GameViewModel @Inject constructor(
             val name = persona?.name ?: "你"
             val emoji = persona?.emoji ?: "👤"
             addChatMessage(name, emoji, content, isMe = true)
-            // 记录发言
             gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, content, human.personaId, false)
             updatePlayingState(needsInput = false)
 
-            // 真人发言完，继续让剩余 AI 发言
+            // 真人发言完，继续让剩余 AI 发言（从真人之后的位置继续）
             val alivePlayers = engine.state.alivePlayers
             val humanIdx = alivePlayers.indexOfFirst { it.isHuman }
             val remaining = if (humanIdx >= 0) alivePlayers.subList(humanIdx + 1, alivePlayers.size) else emptyList()
 
             for (player in remaining) {
-                val p = personas[player.personaId]
-                if (p != null) {
-                    updatePlayingState(isProcessing = true)
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(p, player, engine.state,
-                            messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                            buildSecretInfo(player))
-                    }
-                    addChatMessage(p.name, p.emoji, result.content)
-                    playTTS(result.content, p.voiceId)
-                }
+                generateAISpeech(player)
             }
 
             // 所有发言完毕，进入投票
@@ -788,7 +877,8 @@ class GameViewModel @Inject constructor(
         votableTargets: List<PlayerInfo> = emptyList(),
         deadThisRound: List<PlayerInfo> = emptyList(),
         nightTarget: Int? = null,
-        seerResult: String? = null
+        seerResult: String? = null,
+        currentSpeaker: Int? = null
     ) {
         val state = engine.state ?: return
         val human = state.players.firstOrNull { it.isHuman }
@@ -806,15 +896,32 @@ class GameViewModel @Inject constructor(
             inputPrompt = inputPrompt,
             isProcessing = isProcessing,
             votableTargets = votableTargets,
-            deadThisRound = deadThisRound
+            deadThisRound = deadThisRound,
+            currentSpeaker = currentSpeaker
         )
+    }
+
+    /**
+     * AI 玩家发言（公共方法，避免 handleDaySpeech 和 onHumanSpeech 重复逻辑）
+     */
+    private suspend fun generateAISpeech(player: Player) {
+        val persona = personas[player.personaId] ?: return
+        updatePlayingState(isProcessing = true, currentSpeaker = player.playerIndex)
+        val result = withContext(Dispatchers.IO) {
+            aiEngine.generateSpeech(persona, player, engine.state,
+                messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                buildSecretInfo(player))
+        }
+        addChatMessage(persona.name, persona.emoji, result.content)
+        playTTS(result.content, persona.voiceId)
+        updatePlayingState(currentSpeaker = null)
     }
 
     /**
      * 异步播放 TTS 语音（不阻塞游戏流程）
      */
     private fun playTTS(text: String, voiceId: String?) {
-        ttsPlayer.speakAsync(text, voiceId ?: "default") { /* 播放完成，无需处理 */ }
+        ttsPlayer.speakAsync(text, voiceId ?: "mimo_default") { /* 播放完成，无需处理 */ }
     }
 
     private fun buildSecretInfo(player: Player): String {

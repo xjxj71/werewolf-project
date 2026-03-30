@@ -8,10 +8,14 @@ import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
 /**
- * LLM 客户端 — 兼容 OpenAI 格式（OpenRouter / 直连均可）
+ * LLM 客户端 — 智谱 GLM-4.7
+ * 参考: /mnt/d/zop-temp/glm47.md 测试案例
  */
 public class LLMClient {
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
+    private static final String DEFAULT_MODEL = "glm-4.7";
+    private static final int DEFAULT_MAX_TOKENS = 65536;
+    private static final double DEFAULT_TEMPERATURE = 1.0;
 
     private final OkHttpClient httpClient;
     private final ApiConfig config;
@@ -24,44 +28,173 @@ public class LLMClient {
             .build();
     }
 
+    // ========== 公共方法 ==========
+
     public String chat(String systemPrompt, String userMessage) throws LLMException {
-        // 前置校验
-        String apiUrl = config.getLlmApiUrl();
-        String apiKey = config.getLlmApiKey();
-        if (apiUrl == null || apiUrl.trim().isEmpty()) {
+        String apiUrl = getApiUrl();
+        String apiKey = getApiKey();
+        String modelId = getModelId();
+
+        JSONObject body = buildChatRequestBody(systemPrompt, userMessage, modelId);
+
+        Request request;
+        try {
+            request = new Request.Builder()
+                .url(apiUrl)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Authorization", "Bearer " + apiKey)
+                .post(RequestBody.create(body.toString(), JSON_TYPE))
+                .build();
+        } catch (Exception e) {
+            throw new LLMException("请求构建失败: " + e.getMessage(), 0, "config_error");
+        }
+
+        Response response;
+        try {
+            response = httpClient.newCall(request).execute();
+        } catch (Exception e) {
+            String errMsg = e.getMessage() != null ? e.getMessage() : "未知网络错误";
+            if (errMsg.contains("timeout") || errMsg.contains("Timeout")) {
+                throw new LLMException("连接超时，请检查网络或 API 地址是否正确: " + errMsg, 0, "timeout");
+            } else if (errMsg.contains("Unable to resolve host") || errMsg.contains("Failed to connect")) {
+                throw new LLMException("无法连接到服务器，请检查 API 地址和网络: " + errMsg, 0, "network_error");
+            }
+            throw new LLMException("网络请求失败: " + errMsg, 0, "network_error");
+        }
+
+        return parseChatResponse(response);
+    }
+
+    public void chatAsync(String systemPrompt, String userMessage, Callback callback) {
+        try {
+            String apiUrl = getApiUrl();
+            String apiKey = getApiKey();
+            String modelId = getModelId();
+
+            JSONObject body = buildChatRequestBody(systemPrompt, userMessage, modelId);
+
+            Request request = new Request.Builder()
+                .url(apiUrl)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Authorization", "Bearer " + apiKey)
+                .post(RequestBody.create(body.toString(), JSON_TYPE))
+                .build();
+
+            httpClient.newCall(request).enqueue(callback);
+        } catch (LLMException e) {
+            callback.onFailure(null, new IOException(e.getMessage(), e));
+        }
+    }
+
+    // ========== 内部方法 ==========
+
+    /**
+     * 获取 API URL
+     * GLM-4.7 强制使用智谱地址，避免 Room 里的旧 OpenRouter 地址干扰
+     */
+    private String getApiUrl() throws LLMException {
+        String url = config.getLlmApiUrl();
+        if (url == null || url.trim().isEmpty()) {
             throw new LLMException("API URL 未配置", 0, "config_error");
         }
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        url = url.trim();
+        // GLM-4.7 系列必须用智谱地址
+        String model = getModelId();
+        if (model.startsWith("glm-") && url.contains("openrouter.ai")) {
+            return ApiConfig.DEFAULT_LLM_API_URL;
+        }
+        return url;
+    }
+
+    /**
+     * 获取 API Key
+     */
+    private String getApiKey() throws LLMException {
+        String key = config.getLlmApiKey();
+        if (key == null || key.trim().isEmpty()) {
             throw new LLMException("API Key 未配置", 0, "config_error");
         }
+        return key.trim();
+    }
 
+    /**
+     * 获取模型 ID，为空则使用默认值
+     */
+    private String getModelId() {
+        String model = config.getLlmModelId();
+        if (model == null || model.trim().isEmpty()) {
+            return DEFAULT_MODEL;
+        }
+        return model.trim();
+    }
+
+    /**
+     * 构建 chat 请求体 — 对照 glm47.md 测试案例
+     *
+     * {
+     *   "model": "glm-4.7",
+     *   "messages": [...],
+     *   "thinking": {"type": "enabled"},
+     *   "max_tokens": 65536,
+     *   "temperature": 1.0
+     * }
+     */
+    private JSONObject buildChatRequestBody(String systemPrompt, String userMessage, String modelId) {
         JSONObject body = new JSONObject();
-        body.put("model", config.getLlmModelId() != null ? config.getLlmModelId() : "xiaomi/mimo-v2-pro");
-        body.put("max_tokens", config.getMaxTokens());
-        body.put("temperature", config.getTemperature());
+        body.put("model", modelId);
+        body.put("max_tokens", DEFAULT_MAX_TOKENS);
+        body.put("temperature", DEFAULT_TEMPERATURE);
 
+        // thinking: {"type": "enabled"} — GLM-4.7 深度思考模式
+        body.put("thinking", new JSONObject().put("type", "enabled"));
+
+        // messages
         JSONArray messages = new JSONArray();
         messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
         messages.put(new JSONObject().put("role", "user").put("content", userMessage));
         body.put("messages", messages);
 
-        Request.Builder reqBuilder = new Request.Builder()
-            .url(apiUrl.trim())
-            .addHeader("Authorization", "Bearer " + apiKey.trim())
-            .addHeader("Content-Type", "application/json")
-            .post(RequestBody.create(body.toString(), JSON_TYPE));
+        return body;
+    }
 
-        addOpenRouterHeaders(reqBuilder);
+    /**
+     * 解析 chat 响应，提取内容
+     */
+    private String parseChatResponse(Response response) throws LLMException {
+        try {
+            ResponseBody respBody = response.body();
+            String respText = (respBody != null) ? respBody.string() : "";
+            int code = response.code();
 
-        try (Response response = httpClient.newCall(reqBuilder.build()).execute()) {
-            String respBody = response.body() != null ? response.body().string() : "";
             if (!response.isSuccessful()) {
-                throw new LLMException("LLM request failed: " + respBody, response.code(), "api_error");
+                String detail = respText;
+                try {
+                    JSONObject errJson = new JSONObject(respText);
+                    if (errJson.has("error")) {
+                        Object errObj = errJson.get("error");
+                        if (errObj instanceof JSONObject) {
+                            JSONObject errDetail = (JSONObject) errObj;
+                            detail = errDetail.optString("message", respText);
+                            String apiCode = errDetail.optString("code", "");
+                            if (!apiCode.isEmpty()) {
+                                detail = "[" + apiCode + "] " + detail;
+                            }
+                        } else {
+                            detail = errObj.toString();
+                        }
+                    }
+                } catch (Exception ignored) {}
+                throw new LLMException("HTTP " + code + ": " + detail, code, "api_error");
             }
-            JSONObject json = new JSONObject(respBody);
+
+            if (respText.isEmpty()) {
+                throw new LLMException("API 返回空响应", code, "parse_error");
+            }
+
+            JSONObject json = new JSONObject(respText);
             var choices = json.optJSONArray("choices");
             if (choices == null || choices.length() == 0) {
-                throw new LLMException("No choices in response: " + respBody, 200, "parse_error");
+                throw new LLMException("响应中无 choices 字段: " + respText.substring(0, Math.min(200, respText.length())), code, "parse_error");
             }
             var choice = choices.optJSONObject(0);
             if (choice == null) choice = new JSONObject();
@@ -69,46 +202,18 @@ public class LLMClient {
             if (message == null) message = new JSONObject();
             String content = message.optString("content", "");
             if (content.isEmpty()) {
-                throw new LLMException("Empty content in response", 200, "parse_error");
+                content = message.optString("reasoning_content", "");
+                if (content.isEmpty()) {
+                    throw new LLMException("响应内容为空", code, "parse_error");
+                }
             }
             return content;
         } catch (LLMException e) {
             throw e;
         } catch (Exception e) {
-            throw new LLMException("LLM request error: " + e.getClass().getSimpleName() + ": " + e.getMessage(), 0, "network_error");
-        }
-    }
-
-    public void chatAsync(String systemPrompt, String userMessage, Callback callback) {
-        JSONObject body = new JSONObject();
-        body.put("model", config.getLlmModelId());
-        body.put("max_tokens", config.getMaxTokens());
-        body.put("temperature", config.getTemperature());
-
-        JSONArray messages = new JSONArray();
-        messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
-        messages.put(new JSONObject().put("role", "user").put("content", userMessage));
-        body.put("messages", messages);
-
-        Request.Builder reqBuilder = new Request.Builder()
-            .url(config.getLlmApiUrl())
-            .addHeader("Authorization", "Bearer " + config.getLlmApiKey())
-            .addHeader("Content-Type", "application/json")
-            .post(RequestBody.create(body.toString(), JSON_TYPE));
-
-        addOpenRouterHeaders(reqBuilder);
-
-        httpClient.newCall(reqBuilder.build()).enqueue(callback);
-    }
-
-    /**
-     * 如果目标是 OpenRouter，添加推荐的可选头
-     */
-    private void addOpenRouterHeaders(Request.Builder builder) {
-        String url = config.getLlmApiUrl();
-        if (url != null && url.contains("openrouter.ai")) {
-            builder.addHeader("HTTP-Referer", "https://werewolf-app.local");
-            builder.addHeader("X-Title", "AI Werewolf");
+            throw new LLMException("解析响应失败: " + e.getClass().getSimpleName() + ": " + e.getMessage(), 0, "parse_error");
+        } finally {
+            try { response.close(); } catch (Exception ignored) {}
         }
     }
 }

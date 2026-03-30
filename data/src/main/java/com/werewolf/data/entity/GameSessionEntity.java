@@ -12,6 +12,7 @@ public class GameSessionEntity {
     public String boardConfig;    // JSON
     public int humanPlayerId;
     public String humanRole;
+    public String gameMode;       // "human" / "spectator"
     public String status;         // "playing" / "finished"
     public String winnerCamp;     // "good" / "wolf" / null
     public int roundsPlayed;

@@ -1,7 +1,7 @@
 # AI 狼人杀 App 设计方案
 
-> 版本：v1.1  
-> 日期：2026-03-27  
+> 版本：v1.2.1  
+> 日期：2026-03-29  
 > 作者：小虾 🦐
 
 ---
@@ -21,14 +21,14 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 - 12 种 AI 人设（支持自定义编辑），各有性格
 - 语音 + 文字双模态交互（TTS 播报 + 语音输入）
 - 纯单机，无需注册账号
-- 通过 OpenRouter 接入 mimo-v2-pro，用户自带 API Key
+- LLM 通过智谱 GLM-4.7，TTS 通过小米 MiMo mimo-v2-tts，用户自带 API Key
 - LLM/TTS 分开测试，准入检查确保可用再开始
 
 ### 1.3 约束
 
 - **纯单机**：无联网对战、无排行榜、无账号系统
-- **唯一联网点**：调用大模型 API（OpenRouter / mimo-v2-pro）和 TTS API
-- 用户在设置中自行配置 OpenRouter API Key
+- **唯一联网点**：调用大模型 API（智谱 GLM-4.7）和 TTS API（小米 MiMo mimo-v2-tts）
+- 用户在设置中自行配置 API Key（LLM 和 TTS 各一个）
 - **前置条件**：LLM 必须测试通过才能开始游戏；TTS 填了 Key 也必须测试通过
 - 所有数据存储在本地 Room 数据库（配置/战绩/回放）
 - 人设编辑存储在 SharedPreferences
@@ -341,16 +341,15 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 │            │  (网络层)       │                    │
 │            │                 │                    │
 │            │  ┌───────────┐  │    仅此处联网      │
-│            │  │ LLM Client │──┼──→ GLM-5 API     │
-│            │  │           │──┼──→ mimo-v2-omni   │
-│            │  │ TTS Client │──┼──→ mimo-v2-tts   │
+│            │  │ LLM Client │──┼──→ 智谱 GLM-4.7   │
+│            │  │ TTS Client │──┼──→ 小米 mimo-v2-tts│
 │            │  └───────────┘  │                    │
 │            └─────────────────┘                    │
 │                                                   │
 │  ┌──────────────────────────────────────────┐    │
 │  │  Local Storage (Room / SQLite)            │    │
 │  │  - 游戏存档 / 回放                         │    │
-│  │  - 用户配置（API Key、模型设置）            │    │
+│  │  - 用户配置（API Key）                    │    │
 │  │  - AI 人设数据                             │    │
 │  │  - 对局历史                                │    │
 │  └──────────────────────────────────────────┘    │
@@ -369,7 +368,7 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 | 数据库 | **Room** | 配置、战绩、回放持久化 |
 | 导航 | **Navigation Compose** | 页面路由（11 个页面） |
 | 状态管理 | **StateFlow** + **ViewModel** | 单向数据流（5 个 ViewModel） |
-| 网络 | **OkHttp** | 调用 OpenRouter / TTS API |
+| 网络 | **OkHttp** | 调用智谱 GLM-4.7 / 小米 MiMo TTS API |
 | 语音 | **SpeechRecognizer** + **MediaPlayer** | 语音输入 + TTS 播放 |
 | 存储 | **SharedPreferences** | 人设 JSON 持久化 |
 | 构建 | **AGP 8.13.2** + **Gradle 8.13** + **Kotlin 2.1.20** + **JDK 21** | |
@@ -408,7 +407,7 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 
 | 子模块 | 职责 |
 |---|---|
-| `LLMClient` | 统一的 LLM API 调用客户端（支持 GLM-5 / mimo-v2-omni） |
+| `LLMClient` | 智谱 GLM-4.7 API 调用客户端（thinking + Bearer 认证） |
 | `TTSClient` | TTS API 调用（mimo-v2-tts） |
 | `ApiConfig` | API Key 和模型配置管理 |
 | `RequestQueue` | 请求队列管理（限流、重试） |
@@ -519,7 +518,7 @@ werewolf-project/
 | GameStatsScreen | `GameStatsScreen.kt` | 战绩总览 + 按角色统计 + 历史对局（Room 数据） |
 | ReplayScreen | `ReplayScreen.kt` | 对局回放（从 Room 读取真实夜晚/发言/投票记录） |
 | PersonaEditorScreen | `PersonaEditorScreen.kt` | 12 人设编辑（名字/性格/风格/数值滑块 → SharedPreferences） |
-| SettingsScreen | `SettingsScreen.kt` | LLM + TTS 分开配置 + 独立测试连接 + Room 持久化 |
+| SettingsScreen | `SettingsScreen.kt` | LLM Key + TTS Key 分开配置 + 独立测试连接 + Room 持久化 |
 
 ### 5.3 ViewModel 清单
 
@@ -658,28 +657,23 @@ apiConfig.isReady()
 │ LLM 模型                            │
 │ ┌─────────────────────────────────┐ │
 │ │ 模型 ID                         │ │
-│ │ glm-5-flash                     │ │
-│ ├─────────────────────────────────┤ │
-│ │ API 地址                        │ │
-│ │ https://open.bigmodel.cn/...    │ │
-│ ├─────────────────────────────────┤ │
-│ │ API Key                         │ │
-│ │ ••••••••••••••••                │ │
-│ └─────────────────────────────────┘ │
-│                                     │
-│ TTS 模型                            │
+│ 🤖 大模型（LLM）— 必填               │
+│ 模型：glm-4.7（智谱 AI）              │
 │ ┌─────────────────────────────────┐ │
-│ │ 模型 ID                         │ │
-│ │ mimo-v2-tts                     │ │
-│ ├─────────────────────────────────┤ │
-│ │ API 地址                        │ │
-│ │ https://...                     │ │
-│ ├─────────────────────────────────┤ │
-│ │ API Key                         │ │
+│ │ 智谱 API Key                    │ │
 │ │ ••••••••••••••••                │ │
 │ └─────────────────────────────────┘ │
+│ [ 🔗 测试 LLM 连接 ]                │
 │                                     │
-│ [ 🔗 测试连接 ]                     │
+│ 🔊 语音合成（TTS）— 可选             │
+│ 模型：mimo-v2-tts（小米 Mimo）       │
+│ ┌─────────────────────────────────┐ │
+│ │ 小米 Mimo API Key               │ │
+│ │ ••••••••••••••••                │ │
+│ └─────────────────────────────────┘ │
+│ [ 🔊 测试 TTS 连接 ]                │
+│                                     │
+│ [ 💾 保存配置 ]                      │
 │                                     │
 │ ───────────────────────             │
 │                                     │
@@ -806,7 +800,7 @@ CREATE TABLE user_config (
     key     TEXT PRIMARY KEY,
     value   TEXT NOT NULL
 );
--- 存储：llm_model_id, llm_api_url, llm_api_key, tts_model_id, tts_api_url, tts_api_key
+-- 存储：llm_model_id, llm_api_url, llm_api_key, tts_model_id, tts_api_url, tts_api_key, llm_test_passed, tts_test_passed
 
 -- 游戏对局（进行中/已完成）
 CREATE TABLE game_session (
@@ -1067,12 +1061,15 @@ CREATE TABLE ai_persona (
 Prompt 开销：约 10,000 token
 总计：≈ 76,000 token/局
 
-GLM-5-flash 约 ¥0.005/千 token → 约 ¥0.38/局
+GLM-4.7 约 ¥0.1/千 token → 约 ¥7.6/局（含 thinking 推理 token）
 TTS：约 15,000 字 → 约 ¥0.15/局
 
-总计：约 ¥0.5/局（12 人局）
-      约 ¥0.2/局（6 人局）
+总计：约 ¥7.7/局（12 人局）
+      约 ¥3/局（6 人局）
 ```
+
+> 注：GLM-4.7 的 thinking 推理会消耗额外 token，实际成本可能更高。
+> 可考虑用 GLM-4.7-flash 降低成本（免费模型）。
 
 ---
 
@@ -1085,7 +1082,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - [x] AI 夜间决策：makeNightDecision 调 LLM 输出 JSON
 - [x] AI 投票：decideVote 调 LLM 分析局势投票
 - [x] AI Service：LLMClient + TTSClient + PromptBuilder + AIDecisionEngine
-- [x] 设置页面：LLM + TTS 分开配置 + 独立测试连接 + Room 持久化 + 准入检查
+- [x] 设置页面：LLM Key + TTS Key 分开配置 + 独立测试连接 + Room 持久化 + 准入检查
 - [x] 游戏主界面：Compose + GameViewModel + StateFlow + Hilt DI
 - [x] 6 人局全流程：夜晚→天亮→发言→投票→胜负
 - [x] 12 个预置人设 JSON + 12 种 Prompt 模板
@@ -1172,8 +1169,8 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 
 ### ✅ 设置 + 准入 — 全部实现
 
-- **LLM 配置**：模型ID/URL/Key + 测试连接 ✅
-- **TTS 配置**：模型ID/URL/Key + 测试连接（填了Key才显示） ✅
+- **LLM 配置**：智谱 GLM-4.7 Key + 测试连接 ✅
+- **TTS 配置**：小米 MiMo Key + 测试连接（填了Key才显示） ✅
 - **准入逻辑**：LLM 必须测试通过 + TTS 填了Key必须测试通过 ✅
 - **Room 持久化**：配置/战绩/回放 全部 ✅
 
@@ -1199,3 +1196,20 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 ---
 
 *方案 v1.1 · 小虾 🦐 · 2026-03-27*
+
+---
+
+## 13. 版本管理规范
+
+### 版本号规则
+- 格式：`主版本.次版本.修订号`（如 `1.0.0`）
+- 每次更新 app 时 **修订号 +0.0.1**（如 1.0.0 → 1.0.1 → 1.0.2）
+- 重大功能变更或架构调整时次版本 +0.1.0
+- 版本号同时更新两处：
+  1. `app/build.gradle.kts` 中的 `versionName`
+  2. `design.md` 第 691 行的版本号
+
+### 更新日志
+- 所有 bug 修复和功能更新记录在 `CHANGELOG.md`（项目根目录）
+- 每个版本一个章节，包含：Bug 修复、功能优化、改动文件列表
+- 日期格式：`YYYY-MM-DD`

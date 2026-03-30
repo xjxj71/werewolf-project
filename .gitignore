@@ -15,3 +15,4 @@ local.properties
 /voice/build
 /personas/build
 *.class
+*.apk

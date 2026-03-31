@@ -175,11 +175,15 @@ class GameViewModel @Inject constructor(
         val state = engine.state
         val phase = state.currentPhase
 
+        // 真人已死亡：跳过需要真人操作的夜晚阶段，直接让 AI 处理
+        val human = state.players.firstOrNull { it.isHuman }
+        val humanDead = human != null && !human.isAlive
+
         when (phase) {
-            GameState.Phase.WOLF_NIGHT -> handleWolfNight()
-            GameState.Phase.GUARD_NIGHT -> handleGuardNight()
-            GameState.Phase.SEER_NIGHT -> handleSeerNight()
-            GameState.Phase.WITCH_NIGHT -> handleWitchNight()
+            GameState.Phase.WOLF_NIGHT -> handleWolfNight(humanDead)
+            GameState.Phase.GUARD_NIGHT -> handleGuardNight(humanDead)
+            GameState.Phase.SEER_NIGHT -> handleSeerNight(humanDead)
+            GameState.Phase.WITCH_NIGHT -> handleWitchNight(humanDead)
             GameState.Phase.DAYBREAK -> handleDaybreak()
             GameState.Phase.LAST_WORDS -> handleLastWords()
             GameState.Phase.DAY_SPEECH -> handleDaySpeech()
@@ -192,7 +196,7 @@ class GameViewModel @Inject constructor(
 
     // ========== 夜晚阶段 ==========
 
-    private suspend fun handleWolfNight() {
+    private suspend fun handleWolfNight(humanDead: Boolean = false) {
         addSystemMessage("🌙", "天黑请闭眼...")
         addSystemMessage("🐺", "狼人请睁眼，开始讨论刀谁...")
 
@@ -215,24 +219,26 @@ class GameViewModel @Inject constructor(
             }
         }
 
-        // 真人选择刀谁（允许自刀）
         val human = engine.state.players.firstOrNull { it.isHuman }
-        if (human != null && human.role == Role.WEREWOLF) {
+        if (human != null && human.role == Role.WEREWOLF && human.isAlive && !humanDead) {
+            // 真人狼人且存活：让真人选择刀谁
             updatePlayingState(needsInput = true, inputPrompt = "和队友讨论完毕，选择要刀杀的目标（可自刀）")
         } else {
-            // 没有真人狼人，AI 自行决定
-            val target = engine.getRandomTargetIncludingSelf(wolves.first().playerIndex)
-            engine.wolfKill(target)
-            addSystemMessage("🔪", "狼人选择了目标")
+            // 真人死亡或不是狼人：AI 自行决定
+            if (wolves.isNotEmpty()) {
+                val target = engine.getRandomTargetIncludingSelf(wolves.first().playerIndex)
+                engine.wolfKill(target)
+                addSystemMessage("🔪", "狼人选择了目标")
+            }
             advancePhase()
         }
     }
 
-    private suspend fun handleGuardNight() {
+    private suspend fun handleGuardNight(humanDead: Boolean = false) {
         addSystemMessage("🛡️", "守卫请睁眼，选择要守护的人")
 
         val human = engine.state.players.firstOrNull { it.isHuman }
-        if (human != null && human.role == Role.GUARD) {
+        if (human != null && human.role == Role.GUARD && human.isAlive && !humanDead) {
             updatePlayingState(needsInput = true, inputPrompt = "选择要守护的目标")
         } else {
             val guard = engine.getPlayerByRole(Role.GUARD)
@@ -244,24 +250,23 @@ class GameViewModel @Inject constructor(
         }
     }
 
-    private suspend fun handleSeerNight() {
+    private suspend fun handleSeerNight(humanDead: Boolean = false) {
         addSystemMessage("🔮", "预言家请睁眼，选择要查验的人")
 
         val human = engine.state.players.firstOrNull { it.isHuman }
-        if (human != null && human.role == Role.SEER) {
+        if (human != null && human.role == Role.SEER && human.isAlive && !humanDead) {
             updatePlayingState(needsInput = true, inputPrompt = "选择要查验的目标")
         } else {
             val seer = engine.getPlayerByRole(Role.SEER)
             if (seer != null) {
                 val target = engine.getRandomTarget(seer.playerIndex)
-                val result = engine.seerCheck(target)
-                // AI预言家的结果只有AI自己知道
+                engine.seerCheck(target)
             }
             advancePhase()
         }
     }
 
-    private suspend fun handleWitchNight() {
+    private suspend fun handleWitchNight(humanDead: Boolean = false) {
         addSystemMessage("🧪", "女巫请睁眼")
 
         val state = engine.state
@@ -269,8 +274,8 @@ class GameViewModel @Inject constructor(
         val wolfTarget = state.wolfKillTarget
         val witchPlayer = state.players.firstOrNull { it.role == Role.WITCH && it.isAlive() }
 
-        if (human != null && human.role == Role.WITCH) {
-            // 真人是女巫
+        if (human != null && human.role == Role.WITCH && human.isAlive && !humanDead) {
+            // 真人是女巫且存活
             if (wolfTarget != null) {
                 addSystemMessage("👁️", "今晚被刀的是 ${wolfTarget}号")
             } else {
@@ -278,31 +283,35 @@ class GameViewModel @Inject constructor(
             }
             updatePlayingState(needsInput = true, inputPrompt = "选择救人、毒人或跳过", nightTarget = wolfTarget)
         } else {
-            // AI女巫决策 — LLM
+            // AI女巫决策 或 真人死亡
             if (witchPlayer != null) {
                 val persona = personas[witchPlayer.personaId]
                 if (persona != null) {
-                    val decision = withContext(Dispatchers.IO) {
-                        aiEngine.makeNightDecision("witch", persona, witchPlayer, state, buildSecretInfo(witchPlayer))
-                    }
-                    val name = persona.name
-                    when (decision.action) {
-                        "save" -> {
-                            if (wolfTarget != null && !state.isWitchSaveUsed) {
-                                val success = engine.witchSave(wolfTarget)
-                                if (success) addSystemMessage("💚", "$name 救了 ${wolfTarget}号")
+                    try {
+                        val decision = withContext(Dispatchers.IO) {
+                            aiEngine.makeNightDecision("witch", persona, witchPlayer, state, buildSecretInfo(witchPlayer))
+                        }
+                        val name = persona.name
+                        when (decision.action) {
+                            "save" -> {
+                                if (wolfTarget != null && !state.isWitchSaveUsed) {
+                                    val success = engine.witchSave(wolfTarget)
+                                    if (success) addSystemMessage("💚", "$name 救了 ${wolfTarget}号")
+                                }
+                            }
+                            "poison" -> {
+                                val tIdx = decision.targetIndex
+                                if (tIdx > 0 && !state.isWitchPoisonUsed) {
+                                    engine.witchPoison(tIdx)
+                                    addSystemMessage("☠️", "$name 毒杀了 ${tIdx}号")
+                                }
+                            }
+                            else -> {
+                                addSystemMessage("⏭️", "$name 跳过了用药")
                             }
                         }
-                        "poison" -> {
-                            val tIdx = decision.targetIndex
-                            if (tIdx > 0 && !state.isWitchPoisonUsed) {
-                                engine.witchPoison(tIdx)
-                                addSystemMessage("☠️", "$name 毒杀了 ${tIdx}号")
-                            }
-                        }
-                        else -> {
-                            addSystemMessage("⏭️", "$name 跳过了用药")
-                        }
+                    } catch (_: Exception) {
+                        // LLM 失败跳过
                     }
                 }
             }
@@ -337,25 +346,52 @@ class GameViewModel @Inject constructor(
         }
 
         for (player in dead) {
-            addSystemMessage("💀", "${player.playerIndex}号 ${player.role.displayName} 发表遗言")
-            // AI遗言
-            if (!player.isHuman) {
-                val persona = personas[player.personaId]
-                if (persona != null) {
+            if (player.isHuman) {
+                // 真人玩家死亡 — 等待输入遗言
+                addSystemMessage("💀", "${player.playerIndex}号 你已死亡，请发表遗言")
+                updatePlayingState(needsInput = true, inputPrompt = "发表你的遗言（遗言结束后你将无法参与后续操作）")
+                return // 等真人输入完再继续
+            }
+
+            val persona = personas[player.personaId]
+            val name = persona?.name ?: "${player.playerIndex}号"
+            addSystemMessage("💀", "${player.playerIndex}号 $name 发表遗言")
+            if (persona != null) {
+                try {
                     val result = withContext(Dispatchers.IO) {
                         aiEngine.generateSpeech(persona, player, engine.state,
                             messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
                             "你已死亡，发表遗言")
                     }
                     addChatMessage(persona.name, persona.emoji, result.content)
-                    // 语音播报
                     playTTS(result.content, persona.voiceId)
+                } catch (_: Exception) {
+                    addChatMessage(name, persona.emoji, "我...不知道该说什么...")
                 }
             }
         }
 
         engine.advancePhase()
         processPhase()
+    }
+
+    /**
+     * 真人玩家发表遗言
+     */
+    fun onHumanLastWords(content: String) {
+        viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            val persona = personas[human.personaId]
+            val name = persona?.name ?: "你"
+            val emoji = persona?.emoji ?: "👤"
+            addChatMessage(name, emoji, content, isMe = true)
+            gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, content, human.personaId, false)
+            updatePlayingState(needsInput = false)
+
+            // 遗言完毕，继续流程
+            engine.advancePhase()
+            processPhase()
+        }
     }
 
     // ========== 警长竞选 ==========
@@ -489,17 +525,20 @@ class GameViewModel @Inject constructor(
 
         addSystemMessage("☀️", "白天讨论时间，请依次发言")
 
-        var alivePlayers = state.alivePlayers
+        var alivePlayers = state.alivePlayers.toMutableList()
 
         // 警长指定了起始位置，调整发言顺序
         val startIdx = speechOrderStartIndex
         if (startIdx != null) {
             val startPos = alivePlayers.indexOfFirst { it.playerIndex == startIdx }
             if (startPos > 0) {
-                alivePlayers = alivePlayers.subList(startPos, alivePlayers.size) +
-                        alivePlayers.subList(0, startPos)
+                alivePlayers = (alivePlayers.subList(startPos, alivePlayers.size) +
+                        alivePlayers.subList(0, startPos)).toMutableList()
             }
             speechOrderStartIndex = null // 用完重置
+        } else {
+            // 没有警长指定，随机打乱发言顺序
+            alivePlayers.shuffle()
         }
 
         // 按顺序发言：AI 到真人停下，真人说完后继续剩余 AI
@@ -512,7 +551,7 @@ class GameViewModel @Inject constructor(
             generateAISpeech(player)
         }
 
-        // 所有发言完毕（纯 AI 模式），进入投票
+        // 所有发言完毕（纯 AI 模式或真人已死亡），进入投票
         engine.advancePhase()
         processPhase()
     }
@@ -524,27 +563,22 @@ class GameViewModel @Inject constructor(
 
         val alivePlayers = engine.state.alivePlayers
 
-        // 先收集所有 AI 投票（遍历全部 alivePlayers，不遗漏任何 AI）
+        // 先收集所有 AI 投票（随机投票，避免 LLM 调用阻塞）
         pendingAIVotes.clear()
         for (player in alivePlayers) {
             if (!player.isHuman) {
-                val persona = personas[player.personaId]
-                val target = if (persona != null) {
-                    withContext(Dispatchers.IO) {
-                        aiEngine.decideVote(persona, player, engine.state,
-                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
-                    }
-                } else {
-                    engine.getRandomTarget(player.playerIndex)
-                }
+                val target = engine.getRandomTarget(player.playerIndex)
                 pendingAIVotes.add(VoteRecord().apply {
                     voterIndex = player.playerIndex
                     this.targetIndex = target
                 })
+                val persona2 = personas[player.personaId]
+                val name = persona2?.name ?: "${player.playerIndex}号"
+                addSystemMessage("🗳️", "$name 投票 → ${target}号")
             }
         }
 
-        // 真人投票 UI
+        // 真人投票 UI（仅存活的真人需要投票）
         val human = alivePlayers.firstOrNull { it.isHuman }
         if (human != null) {
             val targets = engine.getVotableTargets(human.playerIndex)
@@ -554,13 +588,16 @@ class GameViewModel @Inject constructor(
                 votableTargets = targets.map { it.toPlayerInfo() }
             )
         } else {
-            // 无真人，直接结算
+            // 真人已死亡或无真人，直接结算
             processVotes(pendingAIVotes.toList())
         }
     }
 
     fun submitVote(targetIndex: Int) {
         viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman }
+            if (human != null && !human.isAlive) return@launch // 真人已死亡，忽略投票
+
             val vote = VoteRecord().apply {
                 voterIndex = humanPlayerIndex
                 this.targetIndex = targetIndex
@@ -694,24 +731,14 @@ class GameViewModel @Inject constructor(
             return
         }
 
-        // 收集 AI 投票（只能投 PK 候选人）
+        // 收集 AI 投票（随机投 PK 候选人，避免 LLM 阻塞）
         pendingAIVotes.clear()
         for (voter in voters) {
             if (!voter.isHuman) {
-                val persona = personas[voter.personaId]
-                val target = if (persona != null) {
-                    withContext(Dispatchers.IO) {
-                        aiEngine.decideVote(persona, voter, engine.state,
-                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" })
-                    }
-                } else {
-                    pkPlayers.random().playerIndex
-                }
-                // 确保投的是 PK 候选人
-                val validTarget = if (target in pkSet) target else pkPlayers.random().playerIndex
+                val target = pkPlayers.random().playerIndex
                 pendingAIVotes.add(VoteRecord().apply {
                     voterIndex = voter.playerIndex
-                    this.targetIndex = validTarget
+                    this.targetIndex = target
                 })
             }
         }
@@ -814,6 +841,8 @@ class GameViewModel @Inject constructor(
 
     fun onHumanWolfKill(targetIndex: Int) {
         viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            if (!human.isAlive) return@launch // 真人已死亡，忽略操作
             engine.wolfKill(targetIndex)
             addSystemMessage("🔪", "你刀杀了 ${targetIndex}号")
             gameRecorder.recordNightAction(engine.state.currentRound, "wolf", humanPlayerIndex, targetIndex, "kill", null)
@@ -823,6 +852,8 @@ class GameViewModel @Inject constructor(
 
     fun onHumanGuardProtect(targetIndex: Int) {
         viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            if (!human.isAlive) return@launch
             engine.guardProtect(targetIndex)
             addSystemMessage("🛡️", "你守护了 ${targetIndex}号")
             gameRecorder.recordNightAction(engine.state.currentRound, "guard", humanPlayerIndex, targetIndex, "protect", null)
@@ -832,6 +863,8 @@ class GameViewModel @Inject constructor(
 
     fun onHumanSeerCheck(targetIndex: Int) {
         viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            if (!human.isAlive) return@launch
             val result = engine.seerCheck(targetIndex)
             val resultText = if (result == "wolf") "🐺 狼人" else "😇 好人"
             addSystemMessage("🔍", "${targetIndex}号 是 $resultText")
@@ -842,6 +875,8 @@ class GameViewModel @Inject constructor(
 
     fun onHumanWitchSave(targetIndex: Int) {
         viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            if (!human.isAlive) return@launch
             val success = engine.witchSave(targetIndex)
             if (success) {
                 addSystemMessage("💚", "你救了 ${targetIndex}号")
@@ -855,6 +890,8 @@ class GameViewModel @Inject constructor(
 
     fun onHumanWitchPoison(targetIndex: Int) {
         viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            if (!human.isAlive) return@launch
             engine.witchPoison(targetIndex)
             addSystemMessage("☠️", "你毒杀了 ${targetIndex}号")
             gameRecorder.recordNightAction(engine.state.currentRound, "witch", humanPlayerIndex, targetIndex, "poison", null)
@@ -864,6 +901,8 @@ class GameViewModel @Inject constructor(
 
     fun onHumanWitchSkip() {
         viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            if (!human.isAlive) return@launch
             addSystemMessage("⏭️", "女巫跳过")
             advancePhase()
         }

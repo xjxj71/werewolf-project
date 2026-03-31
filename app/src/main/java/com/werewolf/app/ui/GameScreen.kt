@@ -2,6 +2,7 @@ package com.werewolf.app.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -156,35 +157,47 @@ private fun PlayingScreen(
 
 @Composable
 private fun PlayerStatusBar(players: List<PlayerInfo>, currentSpeaker: Int? = null) {
-    Row(
+    LazyRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
     ) {
-        players.forEach { player ->
+        items(players) { player ->
             val isSpeaking = player.index == currentSpeaker
-            val color = when {
-                !player.isAlive -> MaterialTheme.colorScheme.error
-                isSpeaking -> MaterialTheme.colorScheme.tertiary
-                player.isHuman -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outline
+            val bgColor = when {
+                !player.isAlive -> MaterialTheme.colorScheme.errorContainer
+                isSpeaking -> MaterialTheme.colorScheme.tertiaryContainer
+                player.isHuman -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceVariant
             }
-            val label = if (isSpeaking) "🎤${player.emoji}${player.index}号" else "${player.emoji}${player.index}号"
-            AssistChip(
-                onClick = {},
-                label = {
+            val textColor = when {
+                !player.isAlive -> MaterialTheme.colorScheme.onErrorContainer
+                isSpeaking -> MaterialTheme.colorScheme.onTertiaryContainer
+                player.isHuman -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = bgColor,
+                modifier = Modifier.height(28.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (isSpeaking) {
+                        Text("🎤", fontSize = 11.sp)
+                    }
                     Text(
-                        label,
-                        fontSize = 12.sp,
-                        color = color,
+                        "${player.emoji}${player.index}号",
+                        fontSize = 11.sp,
+                        color = textColor,
                         fontWeight = if (isSpeaking) FontWeight.Bold else FontWeight.Normal
                     )
-                },
-                colors = if (isSpeaking) AssistChipDefaults.assistChipColors(
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                ) else AssistChipDefaults.assistChipColors()
-            )
+                }
+            }
         }
     }
 }
@@ -229,7 +242,8 @@ private fun InputArea(
                         }
                     }
                 }
-            } else when (state.phase) {
+            } else {
+            when (state.phase) {
                 GameState.Phase.WOLF_NIGHT -> {
                     val human = state.players.firstOrNull { it.isHuman }
                     // 狼人私聊消息区（仅狼人可见）
@@ -333,6 +347,7 @@ private fun InputArea(
                             Icon(Icons.AutoMirrored.Filled.Send, "发送")
                         }
                     }
+                    }
                 }
                 GameState.Phase.VOTING -> {
                     TargetSelection(
@@ -341,9 +356,34 @@ private fun InputArea(
                         onSelect = { viewModel.submitVote(it) }
                     )
                 }
+                GameState.Phase.LAST_WORDS -> {
+                    // 真人死亡遗言输入
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = onInputChange,
+                            placeholder = { Text("输入你的遗言...") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = false,
+                            maxLines = 3
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        IconButton(
+                            onClick = {
+                                if (inputText.isNotBlank()) {
+                                    viewModel.onHumanLastWords(inputText)
+                                    onInputChange("")
+                                }
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, "发送")
+                        }
+                    }
+                }
                 else -> {
                     Text("等待中...")
                 }
+            }
             }
         }
     }

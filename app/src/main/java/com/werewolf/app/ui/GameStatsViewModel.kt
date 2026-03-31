@@ -48,14 +48,22 @@ class GameStatsViewModel @Inject constructor(
         }
     }
 
+    private var statsJob: kotlinx.coroutines.Job? = null
+
     private fun refreshStats(mode: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _results.value = repository.getResultsByMode(mode)
-            _stats.value = RoleStatsData(
+        statsJob?.cancel()
+        statsJob = viewModelScope.launch(Dispatchers.IO) {
+            val results = repository.getResultsByMode(mode)
+            val statsData = RoleStatsData(
                 totalGames = repository.getTotalByMode(mode),
                 winRate = repository.getWinRateByMode(mode),
                 byRole = repository.getStatsByRoleAndMode(mode)
             )
+            // 确保仍在同一模式才更新（防止竞态）
+            if (_selectedMode.value == mode) {
+                _results.value = results
+                _stats.value = statsData
+            }
         }
     }
 }

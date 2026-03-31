@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.werewolf.ai.AIDecisionEngine
 import com.werewolf.app.service.TTSPlayer
+import com.werewolf.data.db.GameDao
+import com.werewolf.data.entity.GamePlayerEntity
+import com.werewolf.data.entity.GameSessionEntity
 import com.werewolf.engine.GameEngine
 import com.werewolf.engine.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -14,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -25,7 +29,9 @@ class SpectatorViewModel @Inject constructor(
     private val engine: GameEngine,
     private val aiEngine: AIDecisionEngine,
     private val ttsPlayer: TTSPlayer,
-    private val gameRepository: GameRepository
+    private val gameRepository: GameRepository,
+    private val gameDao: GameDao,
+    private val gameRecorder: GameRecorder
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<SpectatorUiState>(SpectatorUiState.Idle)
@@ -34,6 +40,7 @@ class SpectatorViewModel @Inject constructor(
     private val messages = mutableListOf<ChatMessage>()
     private var personas: Map<String, AIPersona> = emptyMap()
     private var speedMultiplier = 1.0f
+    private var currentGameId: Long = -1
 
     fun startSpectating(boardSize: Int = 6, hasGuard: Boolean = true) {
         viewModelScope.launch {
@@ -52,6 +59,34 @@ class SpectatorViewModel @Inject constructor(
             // 把"真人"也标记为AI
             state.players.forEach { it.isHuman = false }
             assignPersonas(state)
+
+            // 创建对局记录
+            try {
+                val gameEntity = GameSessionEntity().apply {
+                    boardType = "$boardSize"
+                    humanPlayerId = 0
+                    humanRole = "SPECTATOR"
+                    gameMode = "spectator"
+                    status = "playing"
+                    createdAt = System.currentTimeMillis()
+                }
+                currentGameId = gameDao.insertGame(gameEntity)
+                gameRecorder.startRecording(currentGameId)
+
+                // 保存玩家信息
+                val playerEntities = state.players.map { p ->
+                    GamePlayerEntity().apply {
+                        gameId = currentGameId
+                        playerIndex = p.playerIndex
+                        isHuman = false
+                        role = p.role.name
+                        camp = p.role.camp
+                        personaId = p.personaId
+                        isAlive = true
+                    }
+                }
+                gameDao.insertPlayers(playerEntities)
+            } catch (_: Exception) { }
 
             messages.clear()
             addSystem("📢", "${boardSize}人局 · 全AI观战模式")
@@ -100,22 +135,31 @@ class SpectatorViewModel @Inject constructor(
             for (wolf in wolves) {
                 val persona = personas[wolf.personaId] ?: continue
                 try {
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, wolf, engine.state,
-                            messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                            "你是狼人，和狼队友讨论今晚刀谁。说出你的建议。")
+                    val result = withTimeoutOrNull(15000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.generateSpeech(persona, wolf, engine.state,
+                                messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                                "你是狼人，和狼队友讨论今晚刀谁。说出你的建议。")
+                        }
                     }
-                    addChat(persona.name, persona.emoji, "【狼聊】${result.content}")
+                    if (result != null) {
+                        addChat(persona.name, persona.emoji, "【狼聊】${result.content}")
+                    } else {
+                        addChat(persona.name, persona.emoji, "【狼聊】我觉得随便刀一个吧...")
+                    }
                 } catch (_: Exception) {
                     addChat(persona.name, persona.emoji, "【狼聊】我觉得随便刀一个吧...")
                 }
-                delay((600 / speedMultiplier).toLong())
+                delay((400 / speedMultiplier).toLong())
             }
 
             // 狼人选择刀人目标
             val wolf = wolves.first()
             val target = engine.getRandomTargetIncludingSelf(wolf.playerIndex)
             engine.wolfKill(target)
+
+            // 记录夜晚操作
+            gameRecorder.recordNightAction(engine.state.currentRound, "wolf", wolf.playerIndex, target, "kill", null)
 
             val persona = personas[wolf.personaId]
             val name = persona?.name ?: "${wolf.playerIndex}号"
@@ -139,6 +183,7 @@ class SpectatorViewModel @Inject constructor(
         if (guard != null) {
             val target = engine.getRandomTarget(guard.playerIndex)
             engine.guardProtect(target)
+            gameRecorder.recordNightAction(engine.state.currentRound, "guard", guard.playerIndex, target, "protect", null)
         }
         engine.advancePhase()
         updateState()
@@ -154,6 +199,7 @@ class SpectatorViewModel @Inject constructor(
         if (seer != null) {
             val target = engine.getRandomTarget(seer.playerIndex)
             val result = engine.seerCheck(target)
+            gameRecorder.recordNightAction(engine.state.currentRound, "seer", seer.playerIndex, target, "check", result)
             val persona = personas[seer.personaId]
             val name = persona?.name ?: "${seer.playerIndex}号"
             addSystem("🔍", "${seer.playerIndex}号 $name 查验 ${target}号 → ${if (result == "wolf") "🐺狼人" else "😇好人"}")
@@ -176,17 +222,22 @@ class SpectatorViewModel @Inject constructor(
             if (wolfTarget != null) {
                 addSystem("👁️", "${witch.playerIndex}号 $name 看到被刀的是 ${wolfTarget}号")
             }
-            // AI女巫决策：LLM
+            // AI女巫决策：LLM（带超时）
             try {
-                val decision = withContext(Dispatchers.IO) {
-                    aiEngine.makeNightDecision("witch", persona ?: return@withContext null, witch, engine.state, "")
+                val decision = withTimeoutOrNull(15000) {
+                    withContext(Dispatchers.IO) {
+                        aiEngine.makeNightDecision("witch", persona ?: return@withContext null, witch, engine.state, "")
+                    }
                 }
                 if (decision != null) {
                     when (decision.action) {
                         "save" -> {
                             if (wolfTarget != null && !engine.state.isWitchSaveUsed) {
                                 val success = engine.witchSave(wolfTarget)
-                                if (success) addSystem("💚", "${witch.playerIndex}号 $name 救了 ${wolfTarget}号")
+                                if (success) {
+                                    addSystem("💚", "${witch.playerIndex}号 $name 救了 ${wolfTarget}号")
+                                    gameRecorder.recordNightAction(engine.state.currentRound, "witch", witch.playerIndex, wolfTarget, "save", "success")
+                                }
                             }
                         }
                         "poison" -> {
@@ -194,9 +245,13 @@ class SpectatorViewModel @Inject constructor(
                             if (tIdx > 0 && !engine.state.isWitchPoisonUsed) {
                                 engine.witchPoison(tIdx)
                                 addSystem("☠️", "${witch.playerIndex}号 $name 毒杀了 ${tIdx}号")
+                                gameRecorder.recordNightAction(engine.state.currentRound, "witch", witch.playerIndex, tIdx, "poison", null)
                             }
                         }
-                        else -> addSystem("⏭️", "${witch.playerIndex}号 $name 跳过了用药")
+                        else -> {
+                            addSystem("⏭️", "${witch.playerIndex}号 $name 跳过了用药")
+                            gameRecorder.recordNightAction(engine.state.currentRound, "witch", witch.playerIndex, null, "skip", null)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -236,13 +291,24 @@ class SpectatorViewModel @Inject constructor(
 
             if (persona != null) {
                 try {
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, player, engine.state,
-                            messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                            "你已死亡，发表遗言")
+                    val result = withTimeoutOrNull(15000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.generateSpeech(persona, player, engine.state,
+                                messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                                "你已死亡，发表遗言")
+                        }
                     }
-                    addChat(name, persona.emoji, result.content)
-                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                    if (result != null) {
+                        addChat(name, persona.emoji, result.content)
+                        gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, result.content, player.personaId, true)
+                        try {
+                            withTimeoutOrNull((15000 / speedMultiplier).toLong()) {
+                                ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                            }
+                        } catch (_: Exception) { }
+                    } else {
+                        addChat(name, persona.emoji, "我...不知道该说什么...")
+                    }
                 } catch (_: Exception) {
                     addChat(name, persona.emoji, "我...不知道该说什么...")
                 }
@@ -262,20 +328,42 @@ class SpectatorViewModel @Inject constructor(
         addSystem("☀️", "白天讨论，依次发言")
         delay((500 / speedMultiplier).toLong())
 
-        for (player in engine.state.alivePlayers) {
+        // 随机打乱发言顺序（有警长时由警长指定）
+        val orderedPlayers = if (engine.state.policeChief != null) {
+            engine.state.alivePlayers // 有警长时保持默认顺序（警长已在竞选时指定）
+        } else {
+            engine.state.alivePlayers.shuffled()
+        }
+
+        for (player in orderedPlayers) {
             val persona = personas[player.personaId]
             if (persona != null) {
+                updateState(isProcessing = true, currentSpeaker = player.playerIndex)
                 try {
-                    updateState(isProcessing = true, currentSpeaker = player.playerIndex)
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, player, engine.state,
-                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                            buildSecretInfo(player))
+                    val result = withTimeoutOrNull(20000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.generateSpeech(persona, player, engine.state,
+                                messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                                buildSecretInfo(player))
+                        }
                     }
-                    addChat(persona.name, persona.emoji, result.content)
-                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                    if (result != null) {
+                        addChat(persona.name, persona.emoji, result.content)
+                        gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, result.content, player.personaId, true)
+                        // TTS 播放（不阻塞流程，播放失败不影响后续）
+                        try {
+                            withTimeoutOrNull((15000 / speedMultiplier).toLong()) {
+                                ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                            }
+                        } catch (_: Exception) { }
+                    } else {
+                        // LLM 超时，跳过该玩家发言
+                        addChat(persona.name, persona.emoji, "...")
+                        gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, "...", player.personaId, true)
+                    }
                 } catch (_: Exception) {
-                    addChat(persona.name, persona.emoji, "嗯...让我想想...")
+                    addChat(persona.name, persona.emoji, "...")
+                    gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, "...", player.personaId, true)
                 }
                 updateState(isProcessing = false, currentSpeaker = null)
                 delay((600 / speedMultiplier).toLong())
@@ -325,6 +413,7 @@ class SpectatorViewModel @Inject constructor(
             val persona = personas[player.personaId]
             val name = persona?.name ?: "${player.playerIndex}号"
             addSystem("🗳️", "${player.playerIndex}号 $name 投票 → ${target}号")
+            gameRecorder.recordVote(engine.state.currentRound, player.playerIndex, target)
             delay((200 / speedMultiplier).toLong())
         }
 
@@ -367,15 +456,28 @@ class SpectatorViewModel @Inject constructor(
             if (persona != null) {
                 try {
                     updateState(isProcessing = true, currentSpeaker = player.playerIndex)
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, player, engine.state,
-                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                            "PK发言，为自己辩护")
+                    val result = withTimeoutOrNull(15000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.generateSpeech(persona, player, engine.state,
+                                messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                                "PK发言，为自己辩护")
+                        }
                     }
-                    addChat(persona.name, persona.emoji, "【PK】${result.content}")
-                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                    if (result != null) {
+                        addChat(persona.name, persona.emoji, "【PK】${result.content}")
+                        gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, "【PK】${result.content}", player.personaId, true)
+                        try {
+                            withTimeoutOrNull((15000 / speedMultiplier).toLong()) {
+                                ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                            }
+                        } catch (_: Exception) { }
+                    } else {
+                        addChat(persona.name, persona.emoji, "我没什么好说的...")
+                        gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, "我没什么好说的...", player.personaId, true)
+                    }
                 } catch (_: Exception) {
                     addChat(persona.name, persona.emoji, "我没什么好说的...")
+                    gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, "我没什么好说的...", player.personaId, true)
                 }
                 updateState(currentSpeaker = null)
                 delay((600 / speedMultiplier).toLong())
@@ -416,15 +518,24 @@ class SpectatorViewModel @Inject constructor(
             val persona = personas[cand.personaId]
             if (persona != null) {
                 try {
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, cand, engine.state,
-                            "你是参选警长的候选人，发表竞选宣言",
-                            buildSecretInfo(cand))
+                    val result = withTimeoutOrNull(15000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.generateSpeech(persona, cand, engine.state,
+                                "你是参选警长的候选人，发表竞选宣言",
+                                buildSecretInfo(cand))
+                        }
                     }
-                    addChat(persona.name, persona.emoji, "【竞选】${result.content}")
-                    ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                    if (result != null) {
+                        addChat(persona.name, persona.emoji, "【竞选】${result.content}")
+                        gameRecorder.recordSpeech(engine.state.currentRound, cand.playerIndex, "【竞选】${result.content}", cand.personaId, true)
+                        try {
+                            withTimeoutOrNull((15000 / speedMultiplier).toLong()) {
+                                ttsPlayer.speakSuspend(result.content, persona.voiceId)
+                            }
+                        } catch (_: Exception) { }
+                    }
                 } catch (_: Exception) {}
-                delay((600 / speedMultiplier).toLong())
+                delay((400 / speedMultiplier).toLong())
             }
         }
 
@@ -504,6 +615,7 @@ class SpectatorViewModel @Inject constructor(
             val persona = personas[voter.personaId]
             val name = persona?.name ?: "${voter.playerIndex}号"
             addSystem("🗳️", "${voter.playerIndex}号 $name 投票 → ${target}号")
+            gameRecorder.recordVote(engine.state.currentRound, voter.playerIndex, target)
             delay((200 / speedMultiplier).toLong())
         }
 
@@ -531,14 +643,29 @@ class SpectatorViewModel @Inject constructor(
         val winnerText = if (state.winner == "wolf") "🐺 狼人胜利！" else "😇 好人胜利！"
         addSystem("🏆", winnerText)
 
-        // 记录观战对局到战绩（Room 操作需在 IO 线程）
+        // 停止录制并更新对局状态
+        gameRecorder.stopRecording()
         try {
             withContext(Dispatchers.IO) {
-                gameRepository.saveSpectatorResult(
-                    boardSize = state.players.size,
-                    winner = state.winner ?: "good",
-                    rounds = state.currentRound
-                )
+                // 更新对局记录为已完成
+                if (currentGameId > 0) {
+                    val game = gameDao.getGame(currentGameId)
+                    if (game != null) {
+                        game.status = "finished"
+                        game.winnerCamp = state.winner ?: "good"
+                        game.roundsPlayed = state.currentRound
+                        game.finishedAt = System.currentTimeMillis()
+                        gameDao.updateGame(game)
+                    }
+                }
+                // 兜底：如果 gameId 无效，用旧方法保存
+                if (currentGameId <= 0) {
+                    gameRepository.saveSpectatorResult(
+                        boardSize = state.players.size,
+                        winner = state.winner ?: "good",
+                        rounds = state.currentRound
+                    )
+                }
             }
             addSystem("💾", "对局已保存到战绩")
         } catch (e: Exception) {

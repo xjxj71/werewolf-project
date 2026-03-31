@@ -1,5 +1,6 @@
 package com.werewolf.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -131,7 +132,10 @@ fun GameStatsScreen(
                         Text("历史对局", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     }
                     items(results) { stat ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { navController.navigate("replay/${stat.id}") }
+                        ) {
                             Column(Modifier.padding(12.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -152,7 +156,18 @@ fun GameStatsScreen(
                                         )
                                     }
                                 }
-                                Text("${stat.boardSize}人局 · ${stat.playerRoleName} · ${stat.winner} · ${stat.rounds}轮")
+                                Text("${stat.boardSize}人局 · ${stat.playerRoleName} · ${stat.rounds}轮",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold)
+                                if (stat.gameMode == "spectator") {
+                                    Text("全场AI对局 · ${stat.winner}胜 · 点击查看详情 →",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    Text("点击查看对局回放 →",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }

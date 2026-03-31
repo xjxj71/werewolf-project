@@ -168,12 +168,12 @@ class SettingsViewModel @Inject constructor(
     }
 
     private fun applyToApiConfig(s: SettingsFormState) {
-        apiConfig.llmApiKey = s.llmApiKey
-        apiConfig.llmModelId = s.llmModelId.ifBlank { ApiConfig.DEFAULT_LLM_MODEL_ID }
-        apiConfig.llmApiUrl = s.llmApiUrl.ifBlank { ApiConfig.DEFAULT_LLM_API_URL }
-        apiConfig.ttsApiKey = s.ttsApiKey
-        apiConfig.ttsModelId = s.ttsModelId.ifBlank { ApiConfig.DEFAULT_TTS_MODEL_ID }
-        apiConfig.ttsApiUrl = s.ttsApiUrl.ifBlank { ApiConfig.DEFAULT_TTS_API_URL }
+        apiConfig.setLlmApiKey(s.llmApiKey)
+        apiConfig.setLlmModelId(s.llmModelId.ifBlank { ApiConfig.DEFAULT_LLM_MODEL_ID })
+        apiConfig.setLlmApiUrl(s.llmApiUrl.ifBlank { ApiConfig.DEFAULT_LLM_API_URL })
+        apiConfig.setTtsApiKey(s.ttsApiKey)
+        apiConfig.setTtsModelId(s.ttsModelId.ifBlank { ApiConfig.DEFAULT_TTS_MODEL_ID })
+        apiConfig.setTtsApiUrl(s.ttsApiUrl.ifBlank { ApiConfig.DEFAULT_TTS_API_URL })
         apiConfig.setTestPassed(s.llmTestPassed)
         apiConfig.setTtsTestPassed(s.ttsTestPassed)
     }

@@ -244,6 +244,21 @@ public class GameEngine {
             votedOut.setAlive(false);
             votedOut.setDiedRound(state.getCurrentRound());
             votedOut.setDiedReason("voted");
+
+            // 检查白痴PK投票出局翻牌免死
+            if (votedOut.getRole() == Role.IDIOT) {
+                nightHandler.processIdiotReveal(state, votedOut.getPlayerIndex());
+            }
+
+            // 检查猎人PK投票出局开枪
+            if (votedOut.getRole() == Role.HUNTER && ruleEngine.canHunterShoot(state, votedOut.getPlayerIndex())) {
+                // 猎人需要选择开枪目标，由外部处理
+            }
+
+            // 检查警长PK投票出局处理警徽
+            if (state.getPoliceChief() != null && state.getPoliceChief() == votedOut.getPlayerIndex()) {
+                // 警长需要处理警徽，由外部处理
+            }
         }
 
         stateMachine.setPkTied(false);

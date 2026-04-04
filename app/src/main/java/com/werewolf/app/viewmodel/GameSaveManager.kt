@@ -127,10 +127,32 @@ class GameSaveManager @Inject constructor(
             if (!json.isNull("witchSaveTarget")) state.setWitchSaveTarget(json.getInt("witchSaveTarget"))
             if (!json.isNull("witchPoisonTarget")) state.setWitchPoisonTarget(json.getInt("witchPoisonTarget"))
 
-            // 重建人设映射
+            // 重建人设映射：从 Room 读取已保存的人设数据
             val personas = mutableMapOf<String, AIPersona>()
-            for ((idx, pId) in personaIds) {
-                // 人设由 ViewModel 的 loadPersonas 重新加载
+            for ((_, pId) in personaIds) {
+                val personaJson = gameDao.getConfig("persona_$pId")
+                if (personaJson != null) {
+                    try {
+                        val pObj = JSONObject(personaJson)
+                        val personality = AIPersona.Personality(
+                            pObj.optString("trait", ""),
+                            pObj.optString("speechStyle", ""),
+                            pObj.optDouble("suspicion", 0.5).toFloat(),
+                            pObj.optDouble("drama", 0.5).toFloat(),
+                            pObj.optDouble("logic", 0.5).toFloat(),
+                            pObj.optDouble("emotion", 0.5).toFloat()
+                        )
+                        personas[pId] = AIPersona(
+                            id = pId,
+                            name = pObj.optString("name", pId),
+                            emoji = pObj.optString("emoji", "?"),
+                            personality = personality,
+                            voiceId = if (pObj.isNull("voiceId")) null else pObj.getString("voiceId")
+                        )
+                    } catch (_: Exception) {
+                        // 单个人设解析失败不影响整体
+                    }
+                }
             }
 
             return Pair(boardSize, personas)

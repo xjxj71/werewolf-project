@@ -151,16 +151,25 @@ public class GameState {
         return false;
     }
 
+    /**
+     * 标准狼人杀屠边规则：
+     * - 所有狼人死亡 → 好人胜利
+     * - 所有平民死亡（屠民）或所有神职死亡（屠神）→ 狼人胜利
+     * 与 RuleEngine.checkWinner() 逻辑一致
+     */
     private String checkGameOver() {
         long aliveWolves = players.stream()
-                .filter(p -> p.isAlive() && "wolf".equals(p.getCamp()))
+                .filter(p -> p.isAlive() && p.getRole() == Role.WEREWOLF)
                 .count();
-        long aliveGoodGuys = players.stream()
-                .filter(p -> p.isAlive() && "good".equals(p.getCamp()))
+        long aliveGods = players.stream()
+                .filter(p -> p.isAlive() && p.getRole().isGod())
+                .count();
+        long aliveVillagers = players.stream()
+                .filter(p -> p.isAlive() && p.getRole() == Role.VILLAGER)
                 .count();
 
         if (aliveWolves == 0) return "good";
-        if (aliveWolves >= aliveGoodGuys) return "wolf";
+        if (aliveVillagers == 0 || aliveGods == 0) return "wolf";
         return null;
     }
 

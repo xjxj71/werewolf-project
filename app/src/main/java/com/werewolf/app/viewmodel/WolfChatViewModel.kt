@@ -46,12 +46,16 @@ class WolfChatViewModel @Inject constructor(
             for (wolf in wolves) {
                 if (wolf.isHuman) continue
                 val persona = personas[wolf.personaId] ?: continue
-                val result = withContext(Dispatchers.IO) {
-                    aiEngine.generateSpeech(persona, wolf, engine.state,
-                        chatMessages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                        "你是狼人，正在和狼队友讨论今晚刀谁")
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        aiEngine.generateSpeech(persona, wolf, engine.state,
+                            chatMessages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                            "你是狼人，正在和狼队友讨论今晚刀谁")
+                    }
+                    addMessage(persona.name, persona.emoji, result.content)
+                } catch (e: Exception) {
+                    addMessage(persona.name, persona.emoji, "嗯...我再想想...")
                 }
-                addMessage(persona.name, persona.emoji, result.content)
             }
         }
     }

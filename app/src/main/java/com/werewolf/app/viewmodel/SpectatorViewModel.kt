@@ -1,16 +1,21 @@
 package com.werewolf.app.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.werewolf.ai.AIDecisionEngine
 import com.werewolf.app.service.TTSPlayer
+import com.werewolf.app.ui.loadPersonasFromPrefs
 import com.werewolf.data.db.GameDao
 import com.werewolf.data.entity.GamePlayerEntity
 import com.werewolf.data.entity.GameSessionEntity
 import com.werewolf.engine.GameEngine
 import com.werewolf.engine.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 
 /**
@@ -26,6 +32,7 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class SpectatorViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val engine: GameEngine,
     private val aiEngine: AIDecisionEngine,
     private val ttsPlayer: TTSPlayer,
@@ -37,7 +44,7 @@ class SpectatorViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<SpectatorUiState>(SpectatorUiState.Idle)
     val uiState: StateFlow<SpectatorUiState> = _uiState.asStateFlow()
 
-    private val messages = mutableListOf<ChatMessage>()
+    private val messages = CopyOnWriteArrayList<ChatMessage>()
     private var personas: Map<String, AIPersona> = emptyMap()
     private var speedMultiplier = 1.0f
     private var currentGameId: Long = -1
@@ -60,32 +67,34 @@ class SpectatorViewModel @Inject constructor(
             state.players.forEach { it.isHuman = false }
             assignPersonas(state)
 
-            // 创建对局记录
+            // 创建对局记录（移到 IO 线程，避免阻塞 UI）
             try {
-                val gameEntity = GameSessionEntity().apply {
-                    boardType = "$boardSize"
-                    humanPlayerId = 0
-                    humanRole = "SPECTATOR"
-                    gameMode = "spectator"
-                    status = "playing"
-                    createdAt = System.currentTimeMillis()
-                }
-                currentGameId = gameDao.insertGame(gameEntity)
-                gameRecorder.startRecording(currentGameId)
-
-                // 保存玩家信息
-                val playerEntities = state.players.map { p ->
-                    GamePlayerEntity().apply {
-                        gameId = currentGameId
-                        playerIndex = p.playerIndex
-                        isHuman = false
-                        role = p.role.name
-                        camp = p.role.camp
-                        personaId = p.personaId
-                        isAlive = true
+                withContext(Dispatchers.IO) {
+                    val gameEntity = GameSessionEntity().apply {
+                        boardType = "$boardSize"
+                        humanPlayerId = 0
+                        humanRole = "SPECTATOR"
+                        gameMode = "spectator"
+                        status = "playing"
+                        createdAt = System.currentTimeMillis()
                     }
+                    currentGameId = gameDao.insertGame(gameEntity)
+
+                    // 保存玩家信息
+                    val playerEntities = state.players.map { p ->
+                        GamePlayerEntity().apply {
+                            gameId = currentGameId
+                            playerIndex = p.playerIndex
+                            isHuman = false
+                            role = p.role.name
+                            camp = p.role.camp
+                            personaId = p.personaId
+                            isAlive = true
+                        }
+                    }
+                    gameDao.insertPlayers(playerEntities)
                 }
-                gameDao.insertPlayers(playerEntities)
+                gameRecorder.startRecording(currentGameId)
             } catch (_: Exception) { }
 
             messages.clear()
@@ -101,26 +110,23 @@ class SpectatorViewModel @Inject constructor(
     }
 
     private suspend fun processPhase() {
-        val state = engine.state
-        if (state.isGameOver) {
-            handleGameOver()
-            return
+        while (!engine.state.isGameOver) {
+            val phase = engine.state.currentPhase
+            when (phase) {
+                GameState.Phase.WOLF_NIGHT -> processWolfNight()
+                GameState.Phase.GUARD_NIGHT -> processGuardNight()
+                GameState.Phase.SEER_NIGHT -> processSeerNight()
+                GameState.Phase.WITCH_NIGHT -> processWitchNight()
+                GameState.Phase.DAYBREAK -> processDaybreak()
+                GameState.Phase.LAST_WORDS -> processLastWords()
+                GameState.Phase.DAY_SPEECH -> { if (!processDaySpeech()) return }
+                GameState.Phase.VOTING -> processVoting()
+                GameState.Phase.PK_SPEECH -> processPKSpeech()
+                GameState.Phase.PK_VOTING -> processPKVoting()
+                GameState.Phase.GAME_OVER -> break
+            }
         }
-
-        val phase = state.currentPhase
-        when (phase) {
-            GameState.Phase.WOLF_NIGHT -> processWolfNight()
-            GameState.Phase.GUARD_NIGHT -> processGuardNight()
-            GameState.Phase.SEER_NIGHT -> processSeerNight()
-            GameState.Phase.WITCH_NIGHT -> processWitchNight()
-            GameState.Phase.DAYBREAK -> processDaybreak()
-            GameState.Phase.LAST_WORDS -> processLastWords()
-            GameState.Phase.DAY_SPEECH -> processDaySpeech()
-            GameState.Phase.VOTING -> processVoting()
-            GameState.Phase.PK_SPEECH -> processPKSpeech()
-            GameState.Phase.PK_VOTING -> processPKVoting()
-            GameState.Phase.GAME_OVER -> handleGameOver()
-        }
+        handleGameOver()
     }
 
     private suspend fun processWolfNight() {
@@ -130,31 +136,35 @@ class SpectatorViewModel @Inject constructor(
 
         val wolves = engine.state.aliveWolves
         if (wolves.isNotEmpty()) {
-            // AI 狼人讨论
+            // AI 狼人讨论（并行调用 LLM）
             addSystem("💬", "狼人讨论（私聊）")
-            for (wolf in wolves) {
-                val persona = personas[wolf.personaId] ?: continue
-                try {
-                    val result = withTimeoutOrNull(15000) {
-                        withContext(Dispatchers.IO) {
-                            aiEngine.generateSpeech(persona, wolf, engine.state,
-                                messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+            val contextStr = messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+            val wolfSpeeches = wolves.map { wolf ->
+                async(Dispatchers.IO) {
+                    val persona = personas[wolf.personaId]
+                    if (persona == null) null
+                    else try {
+                        withTimeoutOrNull(10000) {
+                            aiEngine.generateSpeech(persona, wolf, engine.state, contextStr,
                                 "你是狼人，和狼队友讨论今晚刀谁。说出你的建议。")
                         }
-                    }
-                    if (result != null) {
-                        addChat(persona.name, persona.emoji, "【狼聊】${result.content}")
-                    } else {
-                        addChat(persona.name, persona.emoji, "【狼聊】我觉得随便刀一个吧...")
-                    }
-                } catch (_: Exception) {
+                    } catch (_: Exception) { null }
+                }
+            }
+            val results = wolfSpeeches.awaitAll()
+            for ((idx, wolf) in wolves.withIndex()) {
+                val persona = personas[wolf.personaId] ?: continue
+                val result = results[idx]
+                if (result != null) {
+                    addChat(persona.name, persona.emoji, "【狼聊】${result.content}")
+                } else {
                     addChat(persona.name, persona.emoji, "【狼聊】我觉得随便刀一个吧...")
                 }
                 delay((400 / speedMultiplier).toLong())
             }
 
-            // 狼人选择刀人目标
-            val wolf = wolves.first()
+            // 狼人选择刀人目标（随机选一头狼做代表来选目标）
+            val wolf = wolves.random()
             val target = engine.getRandomTargetIncludingSelf(wolf.playerIndex)
             engine.wolfKill(target)
 
@@ -172,7 +182,6 @@ class SpectatorViewModel @Inject constructor(
         engine.advancePhase()
         updateState()
         delay((800 / speedMultiplier).toLong())
-        processPhase()
     }
 
     private suspend fun processGuardNight() {
@@ -188,7 +197,6 @@ class SpectatorViewModel @Inject constructor(
         engine.advancePhase()
         updateState()
         delay((500 / speedMultiplier).toLong())
-        processPhase()
     }
 
     private suspend fun processSeerNight() {
@@ -207,7 +215,6 @@ class SpectatorViewModel @Inject constructor(
         engine.advancePhase()
         updateState()
         delay((500 / speedMultiplier).toLong())
-        processPhase()
     }
 
     private suspend fun processWitchNight() {
@@ -261,7 +268,6 @@ class SpectatorViewModel @Inject constructor(
         engine.advancePhase()
         updateState()
         delay((500 / speedMultiplier).toLong())
-        processPhase()
     }
 
     private suspend fun processDaybreak() {
@@ -269,14 +275,10 @@ class SpectatorViewModel @Inject constructor(
         addSystem("☀️", "天亮了！${result.deathDescription}")
         updateState()
 
-        if (engine.state.isGameOver) {
-            handleGameOver()
-            return
-        }
+        if (engine.state.isGameOver) return
 
         engine.advancePhase()
         delay((1000 / speedMultiplier).toLong())
-        processPhase()
     }
 
     private suspend fun processLastWords() {
@@ -316,10 +318,9 @@ class SpectatorViewModel @Inject constructor(
         }
         engine.advancePhase()
         updateState()
-        processPhase()
     }
 
-    private suspend fun processDaySpeech() {
+    private suspend fun processDaySpeech(): Boolean {
         // 12人局首日：警长竞选
         if (engine.state.boardConfig.totalPlayers == 12 && engine.state.currentRound == 1 && engine.state.policeChief == null) {
             handlePoliceElection()
@@ -382,21 +383,16 @@ class SpectatorViewModel @Inject constructor(
                             updateState()
                             delay((1000 / speedMultiplier).toLong())
                             // 自爆后直接进入黑夜
-                            if (!engine.state.isGameOver) {
-                                engine.advancePhase()
-                                processPhase()
-                                return
-                            } else {
-                                handleGameOver()
-                                return
-                            }
+                            if (engine.state.isGameOver) return false
+                            engine.advancePhase()
+                            return true
                         }
                     }
                 }
             }
         }
         engine.advancePhase()
-        processPhase()
+        return true
     }
 
     private suspend fun processVoting() {
@@ -429,13 +425,9 @@ class SpectatorViewModel @Inject constructor(
         }
         updateState()
 
-        if (engine.state.isGameOver) {
-            handleGameOver()
-            return
-        }
+        if (engine.state.isGameOver) return
         engine.advancePhase()
         delay((1000 / speedMultiplier).toLong())
-        processPhase()
     }
 
     private suspend fun processPKSpeech() {
@@ -445,7 +437,6 @@ class SpectatorViewModel @Inject constructor(
         val pkIndices = engine.state.pkCandidates
         if (pkIndices.isNullOrEmpty()) {
             engine.advancePhase()
-            processPhase()
             return
         }
 
@@ -484,7 +475,6 @@ class SpectatorViewModel @Inject constructor(
             }
         }
         engine.advancePhase()
-        processPhase()
     }
 
     /**
@@ -589,7 +579,6 @@ class SpectatorViewModel @Inject constructor(
         val pkIndices = engine.state.pkCandidates
         if (pkIndices.isNullOrEmpty()) {
             engine.advancePhase()
-            processPhase()
             return
         }
 
@@ -600,7 +589,6 @@ class SpectatorViewModel @Inject constructor(
         if (pkPlayers.size <= 1 || voters.isEmpty()) {
             engine.state.pkCandidates = null
             engine.advancePhase()
-            processPhase()
             return
         }
 
@@ -629,13 +617,9 @@ class SpectatorViewModel @Inject constructor(
         engine.state.pkCandidates = null
         updateState()
 
-        if (engine.state.isGameOver) {
-            handleGameOver()
-            return
-        }
+        if (engine.state.isGameOver) return
         engine.advancePhase()
         delay((1000 / speedMultiplier).toLong())
-        processPhase()
     }
 
     private suspend fun handleGameOver() {
@@ -713,6 +697,13 @@ class SpectatorViewModel @Inject constructor(
     }
 
     private fun loadPersonas() {
+        // 优先从 SharedPreferences 加载用户自定义人设
+        val custom = loadPersonasFromPrefs(context)
+        if (custom.isNotEmpty()) {
+            personas = custom.associateBy { it.id }
+            return
+        }
+
         val defaults = listOf(
             AIPersona("xiaohu", "小狐狸", "🦊", AIPersona.Personality("狡猾机敏", "拐弯抹角", 0.8f, 0.9f, 0.3f, 0.5f), null),
             AIPersona("laoshi", "老实人", "🐻", AIPersona.Personality("憨厚直率", "有话直说", 0.3f, 0.1f, 0.7f, 0.4f), null),

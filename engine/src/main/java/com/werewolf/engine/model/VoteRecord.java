@@ -21,7 +21,7 @@ public class VoteRecord {
     /** 目标玩家编号（1-based），null表示弃权 */
     private Integer targetIndex;
 
-    /** 是否为警长投票（警长票权值为2） */
+    /** 是否为警长投票（警长票权值为1.5） */
     private boolean isPoliceVote;
 
     public VoteRecord() {

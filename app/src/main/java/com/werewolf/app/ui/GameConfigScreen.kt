@@ -1,5 +1,6 @@
 package com.werewolf.app.ui
 
+import android.util.Log
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -11,17 +12,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.werewolf.ai.ApiConfig
 import com.werewolf.app.viewmodel.GameViewModel
+import com.werewolf.data.db.GameDao
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.inject.Inject
-import androidx.lifecycle.ViewModel
 
 @HiltViewModel
 class GameConfigCheckViewModel @Inject constructor(
-    val apiConfig: ApiConfig
-) : ViewModel()
+    val apiConfig: ApiConfig,
+    private val gameDao: GameDao
+) : ViewModel() {
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val llmKey = gameDao.getConfig("llm_api_key")
+                if (llmKey != null) apiConfig.setLlmApiKey(llmKey)
+                val llmModel = gameDao.getConfig("llm_model_id")
+                if (llmModel != null) apiConfig.setLlmModelId(llmModel)
+                val llmUrl = gameDao.getConfig("llm_api_url")
+                if (llmUrl != null) apiConfig.setLlmApiUrl(llmUrl)
+                val ttsKey = gameDao.getConfig("tts_api_key")
+                if (ttsKey != null) apiConfig.setTtsApiKey(ttsKey)
+                val ttsModel = gameDao.getConfig("tts_model_id")
+                if (ttsModel != null) apiConfig.setTtsModelId(ttsModel)
+                val ttsUrl = gameDao.getConfig("tts_api_url")
+                if (ttsUrl != null) apiConfig.setTtsApiUrl(ttsUrl)
+                val llmTestPassed = gameDao.getConfig("llm_test_passed")
+                apiConfig.setTestPassed(llmTestPassed == "true")
+                val ttsTestPassed = gameDao.getConfig("tts_test_passed")
+                apiConfig.setTtsTestPassed(ttsTestPassed == "true")
+            } catch (e: Exception) {
+                Log.e("GameConfigCheck", "加载 API 配置失败: ${e.message}", e)
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

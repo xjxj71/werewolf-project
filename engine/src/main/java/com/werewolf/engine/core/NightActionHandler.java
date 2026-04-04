@@ -107,6 +107,11 @@ public class NightActionHandler {
         int witchIdx = getAliveWitchIndex(state);
         if (witchIdx < 0) return false; // 女巫已死
 
+        // 每晚只能用一瓶药：如果已经用了毒，就不能再用解药
+        if (state.getWitchPoisonTarget() != null && state.getWitchPoisonTarget() > 0) {
+            return false;
+        }
+
         if (!ruleEngine.canWitchSave(state, witchIdx, targetIndex)) {
             return false;
         }
@@ -125,6 +130,11 @@ public class NightActionHandler {
     public void processWitchPoison(GameState state, int targetIndex) {
         if (state == null) {
             throw new IllegalArgumentException("GameState 不能为空");
+        }
+
+        // 每晚只能用一瓶药：如果已经用了救药，就不能再用毒药
+        if (state.getWitchSaveTarget() != null && state.getWitchSaveTarget() > 0) {
+            throw new IllegalStateException("女巫本晚已使用解药，不能再用毒药");
         }
 
         if (!ruleEngine.canWitchPoison(state, targetIndex)) {

@@ -27,8 +27,8 @@ class TTSPlayer @Inject constructor(
     private var tempFile: File? = null
 
     fun speak(text: String, voiceId: String = "mimo_default"): Boolean {
-        if (!apiConfig.isTtsConfigured()) {
-            Log.w("TTSPlayer", "TTS 未配置，跳过语音")
+        if (!apiConfig.isTtsReady()) {
+            Log.w("TTSPlayer", "TTS 未就绪（未配置或未测试通过），跳过语音")
             return false
         }
         if (text.isBlank()) return false
@@ -66,8 +66,8 @@ class TTSPlayer @Inject constructor(
      * 适合观战模式等需要串行播放的场景
      */
     suspend fun speakSuspend(text: String, voiceId: String = "mimo_default"): Boolean {
-        if (!apiConfig.isTtsConfigured()) {
-            Log.w("TTSPlayer", "TTS 未配置，跳过语音")
+        if (!apiConfig.isTtsReady()) {
+            Log.w("TTSPlayer", "TTS 未就绪（未配置或未测试通过），跳过语音")
             return false
         }
         if (text.isBlank()) return false
@@ -119,8 +119,14 @@ class TTSPlayer @Inject constructor(
 
     fun speakAsync(text: String, voiceId: String = "mimo_default", onDone: ((Boolean) -> Unit)? = null) {
         CoroutineScope(Dispatchers.IO).launch {
-            val ok = speak(text, voiceId)
-            onDone?.invoke(ok)
+            try {
+                val ok = speak(text, voiceId)
+                if (!ok) Log.w("TTSPlayer", "TTS 播放失败: text=${text.take(30)}...")
+                onDone?.invoke(ok)
+            } catch (e: Exception) {
+                Log.e("TTSPlayer", "TTS 异步播放异常: ${e.message}", e)
+                onDone?.invoke(false)
+            }
         }
     }
 

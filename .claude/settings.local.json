@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew assembleDebug)",
+      "Bash(./gradlew compileDebugKotlin)",
+      "Bash(export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64)",
+      "Bash(export PATH=\"$JAVA_HOME/bin:$PATH\")",
+      "Bash(export ANDROID_HOME=/mnt/f/Android/SDK)",
+      "Bash(./gradlew compileDebugKotlin -Dsdk.dir=/mnt/f/Android/SDK)",
+      "Bash(./gradlew :ai-service:compileJava)"
+    ]
+  }
+}

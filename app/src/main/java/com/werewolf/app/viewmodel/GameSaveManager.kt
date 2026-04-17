@@ -142,13 +142,15 @@ class GameSaveManager @Inject constructor(
                             pObj.optDouble("logic", 0.5).toFloat(),
                             pObj.optDouble("emotion", 0.5).toFloat()
                         )
-                        personas[pId] = AIPersona(
-                            id = pId,
-                            name = pObj.optString("name", pId),
-                            emoji = pObj.optString("emoji", "?"),
-                            personality = personality,
-                            voiceId = if (pObj.isNull("voiceId")) null else pObj.getString("voiceId")
-                        )
+                        val persona = AIPersona()
+                        persona.id = pId
+                        persona.name = pObj.optString("name", pId)
+                        persona.emoji = pObj.optString("emoji", "?")
+                        persona.personality = personality
+                        if (!pObj.isNull("voiceId")) {
+                            persona.voiceId = pObj.getString("voiceId")
+                        }
+                        personas[pId] = persona
                     } catch (_: Exception) {
                         // 单个人设解析失败不影响整体
                     }

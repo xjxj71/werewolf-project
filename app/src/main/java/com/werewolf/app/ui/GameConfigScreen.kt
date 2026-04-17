@@ -16,10 +16,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.werewolf.ai.ApiConfig
-import com.werewolf.app.viewmodel.GameViewModel
 import com.werewolf.data.db.GameDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -28,6 +29,9 @@ class GameConfigCheckViewModel @Inject constructor(
     val apiConfig: ApiConfig,
     private val gameDao: GameDao
 ) : ViewModel() {
+    private val _configLoaded = MutableStateFlow(false)
+    val configLoaded: StateFlow<Boolean> = _configLoaded
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -49,6 +53,8 @@ class GameConfigCheckViewModel @Inject constructor(
                 apiConfig.setTtsTestPassed(ttsTestPassed == "true")
             } catch (e: Exception) {
                 Log.e("GameConfigCheck", "加载 API 配置失败: ${e.message}", e)
+            } finally {
+                _configLoaded.value = true
             }
         }
     }
@@ -58,12 +64,12 @@ class GameConfigCheckViewModel @Inject constructor(
 @Composable
 fun GameConfigScreen(
     navController: NavController,
-    viewModel: GameViewModel = hiltViewModel(),
     checkVM: GameConfigCheckViewModel = hiltViewModel()
 ) {
     var selectedBoard by remember { mutableStateOf(6) }
     var hasGuard by remember { mutableStateOf(true) }
     var showLLMDialog by remember { mutableStateOf(false) }
+    val configLoaded by checkVM.configLoaded.collectAsState()
 
     val boards = listOf(6, 9, 10, 12)
     val boardDesc = mapOf(
@@ -119,18 +125,30 @@ fun GameConfigScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            Button(
-                onClick = {
-                    if (checkVM.apiConfig.isReady()) {
-                        viewModel.startGame(selectedBoard, hasGuard)
-                        navController.navigate("game") { popUpTo("home") }
-                    } else {
-                        showLLMDialog = true
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp)
-            ) {
-                Text("🐺 开始游戏", fontSize = 20.sp)
+            if (!configLoaded) {
+                // 配置加载中
+                Button(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("加载配置中...", fontSize = 20.sp)
+                }
+            } else {
+                Button(
+                    onClick = {
+                        if (checkVM.apiConfig.isReady()) {
+                            navController.navigate("game/${selectedBoard}/${hasGuard}") { popUpTo("home") }
+                        } else {
+                            showLLMDialog = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Text("🐺 开始游戏", fontSize = 20.sp)
+                }
             }
         }
 

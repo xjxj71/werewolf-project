@@ -2,7 +2,6 @@ package com.werewolf.app.di
 
 import android.content.Context
 import com.werewolf.ai.*
-import com.werewolf.data.db.GameDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -16,30 +15,8 @@ object AIModule {
 
     @Provides
     @Singleton
-    fun provideApiConfig(gameDao: GameDao): ApiConfig {
-        val config = ApiConfig()
-        // 从 Room 加载已保存的配置和测试状态
-        try {
-            val llmKey = gameDao.getConfig("llm_api_key")
-            if (llmKey != null) config.setLlmApiKey(llmKey)
-            val llmModel = gameDao.getConfig("llm_model_id")
-            if (llmModel != null) config.setLlmModelId(llmModel)
-            val llmUrl = gameDao.getConfig("llm_api_url")
-            if (llmUrl != null) config.setLlmApiUrl(llmUrl)
-            val ttsKey = gameDao.getConfig("tts_api_key")
-            if (ttsKey != null) config.setTtsApiKey(ttsKey)
-            val ttsModel = gameDao.getConfig("tts_model_id")
-            if (ttsModel != null) config.setTtsModelId(ttsModel)
-            val ttsUrl = gameDao.getConfig("tts_api_url")
-            if (ttsUrl != null) config.setTtsApiUrl(ttsUrl)
-            val llmTestPassed = gameDao.getConfig("llm_test_passed")
-            config.setTestPassed(llmTestPassed == "true")
-            val ttsTestPassed = gameDao.getConfig("tts_test_passed")
-            config.setTtsTestPassed(ttsTestPassed == "true")
-        } catch (_: Exception) {
-            // 数据库还没建好时用默认值
-        }
-        return config
+    fun provideApiConfig(): ApiConfig {
+        return ApiConfig()
     }
 
     @Provides

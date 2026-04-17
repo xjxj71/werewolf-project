@@ -104,6 +104,13 @@ public class GameEngine {
     }
 
     /**
+     * 检查守卫是否可以守护指定目标
+     */
+    public boolean canGuardProtect(int targetIndex) {
+        return ruleEngine.canGuardProtect(state, targetIndex);
+    }
+
+    /**
      * 预言家查验
      * @return "wolf" 或 "good"
      */

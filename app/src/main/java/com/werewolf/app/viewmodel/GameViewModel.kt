@@ -8,14 +8,13 @@ import com.werewolf.app.ui.loadPersonasFromPrefs
 import com.werewolf.data.db.GameDao
 import com.werewolf.data.entity.GameSessionEntity
 import com.werewolf.engine.GameEngine
-import com.werewolf.engine.core.RuleEngine
-import com.werewolf.engine.core.VoteSystem
 import com.werewolf.engine.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -233,7 +232,7 @@ class GameViewModel @Inject constructor(
         } else {
             // 真人死亡或不是狼人：AI 自行决定
             if (wolves.isNotEmpty()) {
-                val aiWolf = wolves.first()
+                val aiWolf = wolves.random()
                 val persona = personas[aiWolf.personaId]
                 val target = if (persona != null) {
                     try {
@@ -277,7 +276,7 @@ class GameViewModel @Inject constructor(
                         }
                         val t = decision?.targetIndex ?: -1
                         if (t > 0 && engine.state.alivePlayers.any { it.playerIndex == t }
-                            && engine.ruleEngine.canGuardProtect(engine.state, t)) t
+                            && engine.canGuardProtect(t)) t
                         else 0 // 空守
                     } catch (_: Exception) {
                         0 // 空守
@@ -456,13 +455,19 @@ class GameViewModel @Inject constructor(
             addSystemMessage("💀", "${player.playerIndex}号 $name 发表遗言")
             if (persona != null) {
                 try {
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, player, engine.state,
-                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                            "你已死亡，发表遗言")
+                    val result = withTimeoutOrNull(15_000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.generateSpeech(persona, player, engine.state,
+                                messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                                "你已死亡，发表遗言")
+                        }
                     }
-                    addChatMessage(persona.name, persona.emoji, result.content)
-                    playTTS(result.content, persona.voiceId)
+                    if (result != null) {
+                        addChatMessage(persona.name, persona.emoji, result.content)
+                        playTTS(result.content, persona.voiceId)
+                    } else {
+                        addChatMessage(name, persona.emoji, "我...不知道该说什么...")
+                    }
                 } catch (_: Exception) {
                     addChatMessage(name, persona.emoji, "我...不知道该说什么...")
                 }
@@ -531,13 +536,20 @@ class GameViewModel @Inject constructor(
             if (!cand.isHuman) {
                 val persona = personas[cand.personaId]
                 if (persona != null) {
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, cand, engine.state,
-                            "你是参选警长的候选人，请发表竞选宣言",
-                            buildSecretInfo(cand))
+                    try {
+                        val result = withTimeoutOrNull(15_000) {
+                            withContext(Dispatchers.IO) {
+                                aiEngine.generateSpeech(persona, cand, engine.state,
+                                    "你是参选警长的候选人，请发表竞选宣言",
+                                    buildSecretInfo(cand))
+                            }
+                        }
+                        val content = result?.content ?: "请大家投我一票！"
+                        addChatMessage(persona.name, persona.emoji, "【竞选宣言】$content")
+                        playTTS(content, persona.voiceId)
+                    } catch (_: Exception) {
+                        addChatMessage(persona.name, persona.emoji, "【竞选宣言】请大家投我一票！")
                     }
-                    addChatMessage(persona.name, persona.emoji, "【竞选宣言】${result.content}")
-                    playTTS(result.content, persona.voiceId)
                 }
             }
         }
@@ -664,24 +676,25 @@ class GameViewModel @Inject constructor(
 
         // 收集所有 AI 投票（并行调用 LLM，超时降级为随机）
         pendingAIVotes.clear()
-        val aiVoteJobs = alivePlayers.filter { !it.isHuman }.map { player ->
-            async(Dispatchers.IO) {
-                val persona = personas[player.personaId]
-                val target = if (persona != null) {
-                    try {
-                        withTimeoutOrNull(10_000) {
-                            aiEngine.decideVote(persona, player, engine.state, conversationHistory)
-                        } ?: engine.getRandomTarget(player.playerIndex)
-                    } catch (_: Exception) {
+        val results = coroutineScope {
+            alivePlayers.filter { !it.isHuman }.map { player ->
+                async(Dispatchers.IO) {
+                    val persona = personas[player.personaId]
+                    val target = if (persona != null) {
+                        try {
+                            withTimeoutOrNull(10_000) {
+                                aiEngine.decideVote(persona, player, engine.state, conversationHistory)
+                            } ?: engine.getRandomTarget(player.playerIndex)
+                        } catch (_: Exception) {
+                            engine.getRandomTarget(player.playerIndex)
+                        }
+                    } else {
                         engine.getRandomTarget(player.playerIndex)
                     }
-                } else {
-                    engine.getRandomTarget(player.playerIndex)
+                    Pair(player, target)
                 }
-                Pair(player, target)
-            }
+            }.awaitAll()
         }
-        val results = aiVoteJobs.awaitAll()
         for ((player, target) in results) {
             pendingAIVotes.add(VoteRecord().apply {
                 voterIndex = player.playerIndex
@@ -725,7 +738,8 @@ class GameViewModel @Inject constructor(
 
             // 根据当前阶段决定走普通投票还是 PK 投票
             if (engine.state.currentPhase == GameState.Phase.PK_VOTING) {
-                val pkCandidates = engine.state.players.filter { it.isAlive() }
+                val pkIndices = engine.state.pkCandidates ?: emptyList()
+                val pkCandidates = engine.state.players.filter { it.playerIndex in pkIndices && it.isAlive() }
                 processPKVotes(allVotes, pkCandidates)
             } else {
                 processVotes(allVotes)
@@ -779,7 +793,7 @@ class GameViewModel @Inject constructor(
             }
 
             // 检查警徽
-            if (engine.state.policeChief == votedOut.playerIndex && !engine.state.policeBadgeDestroyed) {
+            if (engine.state.policeChief == votedOut.playerIndex && !engine.state.isPoliceBadgeDestroyed) {
                 addSystemMessage("⭐", "警长出局，请处理警徽")
                 val aliveIndices = engine.state.alivePlayers
                     .filter { it.playerIndex != votedOut.playerIndex }
@@ -803,7 +817,7 @@ class GameViewModel @Inject constructor(
                             engine.state.policeChief = transferTo
                             addSystemMessage("⭐", "警徽转移给 ${transferTo}号")
                         } else {
-                            engine.state.policeBadgeDestroyed = true
+                            engine.state.setPoliceBadgeDestroyed(true)
                             engine.state.policeChief = null
                             addSystemMessage("⭐", "警徽被撕毁")
                         }
@@ -813,7 +827,7 @@ class GameViewModel @Inject constructor(
                         addSystemMessage("⭐", "警徽转移给 ${aliveIndices.first()}号")
                     }
                 } else {
-                    engine.state.policeBadgeDestroyed = true
+                    engine.state.setPoliceBadgeDestroyed(true)
                     engine.state.policeChief = null
                     addSystemMessage("⭐", "警徽被撕毁")
                 }
@@ -857,13 +871,20 @@ class GameViewModel @Inject constructor(
                 val persona = personas[player.personaId]
                 if (persona != null) {
                     updatePlayingState(isProcessing = true, currentSpeaker = player.playerIndex)
-                    val result = withContext(Dispatchers.IO) {
-                        aiEngine.generateSpeech(persona, player, engine.state,
-                            messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                            "PK发言，为自己辩护")
+                    try {
+                        val result = withTimeoutOrNull(15_000) {
+                            withContext(Dispatchers.IO) {
+                                aiEngine.generateSpeech(persona, player, engine.state,
+                                    messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                                    "PK发言，为自己辩护")
+                            }
+                        }
+                        val content = result?.content ?: "我是好人，请不要投我！"
+                        addChatMessage(persona.name, persona.emoji, "【PK】$content")
+                        playTTS(content, persona.voiceId)
+                    } catch (_: Exception) {
+                        addChatMessage(persona.name, persona.emoji, "【PK】我是好人，请不要投我！")
                     }
-                    addChatMessage(persona.name, persona.emoji, "【PK】${result.content}")
-                    playTTS(result.content, persona.voiceId)
                     updatePlayingState(currentSpeaker = null)
                 }
             } else {
@@ -901,24 +922,25 @@ class GameViewModel @Inject constructor(
         // 收集 AI 投票（并行 LLM 决策，超时降级为随机）
         pendingAIVotes.clear()
         val conversationHistory = messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
-        val aiVoteJobs = voters.filter { !it.isHuman }.map { voter ->
-            async(Dispatchers.IO) {
-                val persona = personas[voter.personaId]
-                val target = if (persona != null) {
-                    try {
-                        withTimeoutOrNull(10_000) {
-                            aiEngine.decideVote(persona, voter, engine.state, conversationHistory)
-                        } ?: pkPlayers.random().playerIndex
-                    } catch (_: Exception) {
+        val results = coroutineScope {
+            voters.filter { !it.isHuman }.map { voter ->
+                async(Dispatchers.IO) {
+                    val persona = personas[voter.personaId]
+                    val target = if (persona != null) {
+                        try {
+                            withTimeoutOrNull(10_000) {
+                                aiEngine.decideVote(persona, voter, engine.state, conversationHistory)
+                            } ?: pkPlayers.random().playerIndex
+                        } catch (_: Exception) {
+                            pkPlayers.random().playerIndex
+                        }
+                    } else {
                         pkPlayers.random().playerIndex
                     }
-                } else {
-                    pkPlayers.random().playerIndex
+                    Pair(voter, target)
                 }
-                Pair(voter, target)
-            }
+            }.awaitAll()
         }
-        val results = aiVoteJobs.awaitAll()
         for ((voter, target) in results) {
             pendingAIVotes.add(VoteRecord().apply {
                 voterIndex = voter.playerIndex
@@ -1194,7 +1216,7 @@ class GameViewModel @Inject constructor(
         viewModelScope.launch {
             updatePlayingState(needsInput = false, needsBadgeSelect = false)
             if (targetIndex <= 0) {
-                engine.state.policeBadgeDestroyed = true
+                engine.state.setPoliceBadgeDestroyed(true)
                 engine.state.policeChief = null
                 addSystemMessage("⭐", "警徽被撕毁")
             } else {
@@ -1291,13 +1313,20 @@ class GameViewModel @Inject constructor(
     private suspend fun generateAISpeech(player: Player) {
         val persona = personas[player.personaId] ?: return
         updatePlayingState(isProcessing = true, currentSpeaker = player.playerIndex)
-        val result = withContext(Dispatchers.IO) {
-            aiEngine.generateSpeech(persona, player, engine.state,
-                messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                buildSecretInfo(player))
+        try {
+            val result = withTimeoutOrNull(15_000) {
+                withContext(Dispatchers.IO) {
+                    aiEngine.generateSpeech(persona, player, engine.state,
+                        messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                        buildSecretInfo(player))
+                }
+            }
+            val content = result?.content ?: "过。"
+            addChatMessage(persona.name, persona.emoji, content)
+            playTTS(content, persona.voiceId)
+        } catch (_: Exception) {
+            addChatMessage(persona.name, persona.emoji, "过。")
         }
-        addChatMessage(persona.name, persona.emoji, result.content)
-        playTTS(result.content, persona.voiceId)
         updatePlayingState(currentSpeaker = null)
     }
 

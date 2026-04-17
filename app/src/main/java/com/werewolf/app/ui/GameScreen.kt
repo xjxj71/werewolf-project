@@ -26,6 +26,8 @@ import com.werewolf.app.viewmodel.*
 @Composable
 fun GameScreen(
     navController: NavController,
+    boardSize: Int = 6,
+    hasGuard: Boolean = true,
     viewModel: GameViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -33,7 +35,7 @@ fun GameScreen(
     when (val state = uiState) {
         is GameUiState.Idle -> {
             LaunchedEffect(Unit) {
-                viewModel.startGame(6)
+                viewModel.startGame(boardSize, hasGuard)
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -368,6 +370,11 @@ private fun InputArea(
                             maxLines = 3
                         )
                         Spacer(modifier = Modifier.width(8.dp))
+                        VoiceInputButton(
+                            onResult = { text ->
+                                viewModel.onHumanLastWords(text)
+                            }
+                        )
                         IconButton(
                             onClick = {
                                 if (inputText.isNotBlank()) {

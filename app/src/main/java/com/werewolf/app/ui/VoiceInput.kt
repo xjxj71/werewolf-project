@@ -1,16 +1,15 @@
 package com.werewolf.app.ui
 
 import android.content.Intent
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,13 +26,15 @@ fun VoiceInputButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     var isListening by remember { mutableStateOf(false) }
     var recognizedText by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // 语音识别 Intent
+    // 用 applicationContext 创建，避免 Activity 重建导致失效
     val speechRecognizer = remember {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
+        if (SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            SpeechRecognizer.createSpeechRecognizer(appContext)
         } else null
     }
 
@@ -49,14 +50,24 @@ fun VoiceInputButton(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            isListening = true
-            startListening(speechRecognizer, onResult = { text ->
-                recognizedText = text
-                isListening = false
-                if (text.isNotBlank()) onResult(text)
-            }, onError = {
-                isListening = false
-            })
+            if (speechRecognizer != null) {
+                isListening = true
+                recognizedText = ""
+                errorMessage = null
+                startListening(speechRecognizer, onResult = { text ->
+                    recognizedText = text
+                    isListening = false
+                    if (text.isNotBlank()) onResult(text)
+                }, onError = { code ->
+                    isListening = false
+                    errorMessage = getSpeechErrorText(code)
+                    Toast.makeText(appContext, "语音识别出错: ${getSpeechErrorText(code)}", Toast.LENGTH_SHORT).show()
+                })
+            } else {
+                Toast.makeText(appContext, "语音识别不可用，请检查设备设置", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(appContext, "需要麦克风权限才能使用语音输入", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -76,7 +87,10 @@ fun VoiceInputButton(
                     }
                 } else {
                     if (speechRecognizer != null) {
+                        errorMessage = null
                         permissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        Toast.makeText(appContext, "当前设备不支持语音识别", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -92,15 +106,32 @@ fun VoiceInputButton(
             Text("正在听...", style = MaterialTheme.typography.bodySmall)
         }
 
-        // 识别结果预览
-        if (recognizedText.isNotBlank() && !isListening) {
+        // 错误提示
+        errorMessage?.let { msg ->
             Text(
-                recognizedText,
+                msg,
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
                 maxLines = 1
             )
         }
     }
+}
+
+/**
+ * 语音识别错误码转文字
+ */
+private fun getSpeechErrorText(errorCode: Int): String = when (errorCode) {
+    SpeechRecognizer.ERROR_AUDIO -> "录音出错"
+    SpeechRecognizer.ERROR_CLIENT -> "客户端错误"
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "权限不足"
+    SpeechRecognizer.ERROR_NETWORK -> "网络错误"
+    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "网络超时"
+    SpeechRecognizer.ERROR_NO_MATCH -> "未识别到语音"
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "识别器忙"
+    SpeechRecognizer.ERROR_SERVER -> "服务端错误"
+    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未检测到语音"
+    else -> "未知错误($errorCode)"
 }
 
 /**
@@ -141,19 +172,19 @@ fun VoiceInputDialog(
 private fun startListening(
     speechRecognizer: SpeechRecognizer?,
     onResult: (String) -> Unit,
-    onError: () -> Unit
+    onError: (Int) -> Unit
 ) {
     if (speechRecognizer == null) return
 
-    val listener = object : android.speech.RecognitionListener {
+    val listener = object : RecognitionListener {
         override fun onResults(results: android.os.Bundle?) {
             val matches = results?.getStringArrayList(
-                android.speech.SpeechRecognizer.RESULTS_RECOGNITION
+                SpeechRecognizer.RESULTS_RECOGNITION
             )
             val text = matches?.firstOrNull() ?: ""
             onResult(text)
         }
-        override fun onError(error: Int) { onError() }
+        override fun onError(error: Int) { onError(error) }
         override fun onReadyForSpeech(params: android.os.Bundle?) {}
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}

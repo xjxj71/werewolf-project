@@ -88,6 +88,7 @@ fun SpectatorConfigScreen(
     var selectedBoard by remember { mutableStateOf(6) }
     var hasGuard by remember { mutableStateOf(true) }
     var showLLMDialog by remember { mutableStateOf(false) }
+    val configLoaded by checkVM.configLoaded.collectAsState()
 
     val boards = listOf(6, 9, 10, 12)
     val boardDesc = mapOf(
@@ -142,20 +143,31 @@ fun SpectatorConfigScreen(
             }
 
             Spacer(Modifier.weight(1f))
-            Button(
-                onClick = {
-                    if (checkVM.apiConfig.isReady()) {
-                        viewModel.startSpectating(selectedBoard, hasGuard)
-                        navController.navigate("spectator/${selectedBoard}/${hasGuard}") {
-                            popUpTo("home")
+            if (!configLoaded) {
+                Button(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("加载配置中...", fontSize = 20.sp)
+                }
+            } else {
+                Button(
+                    onClick = {
+                        if (checkVM.apiConfig.isReady()) {
+                            navController.navigate("spectator/${selectedBoard}/${hasGuard}") {
+                                popUpTo("home")
+                            }
+                        } else {
+                            showLLMDialog = true
                         }
-                    } else {
-                        showLLMDialog = true
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp)
-            ) {
-                Text("👁️ 开始观战", fontSize = 20.sp)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Text("👁️ 开始观战", fontSize = 20.sp)
+                }
             }
         }
 

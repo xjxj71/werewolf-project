@@ -16,6 +16,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -110,23 +111,28 @@ class SpectatorViewModel @Inject constructor(
     }
 
     private suspend fun processPhase() {
-        while (!engine.state.isGameOver) {
-            val phase = engine.state.currentPhase
-            when (phase) {
-                GameState.Phase.WOLF_NIGHT -> processWolfNight()
-                GameState.Phase.GUARD_NIGHT -> processGuardNight()
-                GameState.Phase.SEER_NIGHT -> processSeerNight()
-                GameState.Phase.WITCH_NIGHT -> processWitchNight()
-                GameState.Phase.DAYBREAK -> processDaybreak()
-                GameState.Phase.LAST_WORDS -> processLastWords()
-                GameState.Phase.DAY_SPEECH -> { if (!processDaySpeech()) return }
-                GameState.Phase.VOTING -> processVoting()
-                GameState.Phase.PK_SPEECH -> processPKSpeech()
-                GameState.Phase.PK_VOTING -> processPKVoting()
-                GameState.Phase.GAME_OVER -> break
+        try {
+            while (!engine.state.isGameOver) {
+                val phase = engine.state.currentPhase
+                when (phase) {
+                    GameState.Phase.WOLF_NIGHT -> processWolfNight()
+                    GameState.Phase.GUARD_NIGHT -> processGuardNight()
+                    GameState.Phase.SEER_NIGHT -> processSeerNight()
+                    GameState.Phase.WITCH_NIGHT -> processWitchNight()
+                    GameState.Phase.DAYBREAK -> processDaybreak()
+                    GameState.Phase.LAST_WORDS -> processLastWords()
+                    GameState.Phase.DAY_SPEECH -> { if (!processDaySpeech()) return }
+                    GameState.Phase.VOTING -> processVoting()
+                    GameState.Phase.PK_SPEECH -> processPKSpeech()
+                    GameState.Phase.PK_VOTING -> processPKVoting()
+                    GameState.Phase.GAME_OVER -> break
+                }
             }
+            handleGameOver()
+        } catch (e: Exception) {
+            addSystem("⚠️", "游戏发生异常: ${e.message}")
+            handleGameOver()
         }
-        handleGameOver()
     }
 
     private suspend fun processWolfNight() {
@@ -139,19 +145,20 @@ class SpectatorViewModel @Inject constructor(
             // AI 狼人讨论（并行调用 LLM）
             addSystem("💬", "狼人讨论（私聊）")
             val contextStr = messages.takeLast(5).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
-            val wolfSpeeches = wolves.map { wolf ->
-                async(Dispatchers.IO) {
-                    val persona = personas[wolf.personaId]
-                    if (persona == null) null
-                    else try {
-                        withTimeoutOrNull(10000) {
-                            aiEngine.generateSpeech(persona, wolf, engine.state, contextStr,
-                                "你是狼人，和狼队友讨论今晚刀谁。说出你的建议。")
-                        }
-                    } catch (_: Exception) { null }
-                }
+            val results = coroutineScope {
+                wolves.map { wolf ->
+                    async(Dispatchers.IO) {
+                        val persona = personas[wolf.personaId]
+                        if (persona == null) null
+                        else try {
+                            withTimeoutOrNull(10000) {
+                                aiEngine.generateSpeech(persona, wolf, engine.state, contextStr,
+                                    "你是狼人，和狼队友讨论今晚刀谁。说出你的建议。")
+                            }
+                        } catch (_: Exception) { null }
+                    }
+                }.awaitAll()
             }
-            val results = wolfSpeeches.awaitAll()
             for ((idx, wolf) in wolves.withIndex()) {
                 val persona = personas[wolf.personaId] ?: continue
                 val result = results[idx]
@@ -422,6 +429,26 @@ class SpectatorViewModel @Inject constructor(
         } else if (result.topCandidates.isNotEmpty()) {
             val out = result.topCandidates.first()
             addSystem("💀", "${out.playerIndex}号 ${out.role.displayName} 被投票出局")
+
+            // 猎人被投票出局 → 开枪
+            if (out.role == Role.HUNTER && !engine.state.isGameOver) {
+                val shootTarget = aiHunterShootTarget(out)
+                engine.hunterShoot(out.playerIndex, shootTarget)
+                addSystem("🔫", "猎人开枪带走了 ${shootTarget}号")
+            }
+
+            // 警长出局 → 处理警徽
+            if (engine.state.policeChief == out.playerIndex && !engine.state.isPoliceBadgeDestroyed) {
+                val alive = engine.state.alivePlayers.filter { it.playerIndex != out.playerIndex }
+                if (alive.isNotEmpty()) {
+                    val target = alive.random().playerIndex
+                    engine.handlePoliceBadge(out.playerIndex, "transfer", target)
+                    addSystem("⭐", "警徽移交给 ${target}号")
+                } else {
+                    engine.handlePoliceBadge(out.playerIndex, "destroy", 0)
+                    addSystem("⭐", "警徽被销毁")
+                }
+            }
         }
         updateState()
 
@@ -550,7 +577,7 @@ class SpectatorViewModel @Inject constructor(
             chief.isPolice = true
             chief.setHasPoliceBadge(true)
             engine.state.policeChief = chiefIndex
-            val persona = personas[chief.playerIndex.toString()] ?: personas[chief.personaId]
+            val persona = personas[chief.personaId]
             val name = persona?.name ?: "${chiefIndex}号"
             addSystem("🏆", "$name 当选警长！")
 
@@ -613,6 +640,26 @@ class SpectatorViewModel @Inject constructor(
         } else if (result.topCandidates.isNotEmpty()) {
             val votedOut = result.topCandidates.first()
             addSystem("💀", "${votedOut.playerIndex}号 ${votedOut.role.displayName} 被PK投票出局")
+
+            // 猎人被PK投票出局 → 开枪
+            if (votedOut.role == Role.HUNTER && !engine.state.isGameOver) {
+                val shootTarget = aiHunterShootTarget(votedOut)
+                engine.hunterShoot(votedOut.playerIndex, shootTarget)
+                addSystem("🔫", "猎人开枪带走了 ${shootTarget}号")
+            }
+
+            // 警长出局 → 处理警徽
+            if (engine.state.policeChief == votedOut.playerIndex && !engine.state.isPoliceBadgeDestroyed) {
+                val alive = engine.state.alivePlayers.filter { it.playerIndex != votedOut.playerIndex }
+                if (alive.isNotEmpty()) {
+                    val target = alive.random().playerIndex
+                    engine.handlePoliceBadge(votedOut.playerIndex, "transfer", target)
+                    addSystem("⭐", "警徽移交给 ${target}号")
+                } else {
+                    engine.handlePoliceBadge(votedOut.playerIndex, "destroy", 0)
+                    addSystem("⭐", "警徽被销毁")
+                }
+            }
         }
         engine.state.pkCandidates = null
         updateState()
@@ -620,6 +667,25 @@ class SpectatorViewModel @Inject constructor(
         if (engine.state.isGameOver) return
         engine.advancePhase()
         delay((1000 / speedMultiplier).toLong())
+    }
+
+    /**
+     * AI 猎人选择开枪目标
+     */
+    private suspend fun aiHunterShootTarget(hunter: Player): Int {
+        val hunterPersona = personas[hunter.personaId] ?: return engine.getRandomTarget(hunter.playerIndex)
+        return try {
+            val decision = withTimeoutOrNull(10_000) {
+                withContext(Dispatchers.IO) {
+                    aiEngine.makeNightDecision("hunter", hunterPersona, hunter, engine.state, buildSecretInfo(hunter))
+                }
+            }
+            val t = decision?.targetIndex ?: -1
+            if (t > 0 && engine.state.alivePlayers.any { it.playerIndex == t }) t
+            else engine.getRandomTarget(hunter.playerIndex)
+        } catch (_: Exception) {
+            engine.getRandomTarget(hunter.playerIndex)
+        }
     }
 
     private suspend fun handleGameOver() {

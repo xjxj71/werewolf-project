@@ -170,9 +170,25 @@ class SpectatorViewModel @Inject constructor(
                 delay((400 / speedMultiplier).toLong())
             }
 
-            // 狼人选择刀人目标（随机选一头狼做代表来选目标）
+            // 狼人选择刀人目标（选一头狼做代表，用LLM决策）
             val wolf = wolves.random()
-            val target = engine.getRandomTargetIncludingSelf(wolf.playerIndex)
+            val persona = personas[wolf.personaId]
+            val target = if (persona != null) {
+                try {
+                    val decision = withTimeoutOrNull(10_000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.makeNightDecision("wolf", persona, wolf, engine.state, buildSecretInfo(wolf))
+                        }
+                    }
+                    val t = decision?.targetIndex ?: -1
+                    if (t > 0 && engine.state.alivePlayers.any { it.playerIndex == t }) t
+                    else engine.getRandomTargetIncludingSelf(wolf.playerIndex)
+                } catch (_: Exception) {
+                    engine.getRandomTargetIncludingSelf(wolf.playerIndex)
+                }
+            } else {
+                engine.getRandomTargetIncludingSelf(wolf.playerIndex)
+            }
             engine.wolfKill(target)
 
             // 记录夜晚操作
@@ -619,10 +635,26 @@ class SpectatorViewModel @Inject constructor(
             return
         }
 
-        // 非 PK 玩家投票给 PK 候选人
+        // 非 PK 玩家投票给 PK 候选人（使用 LLM 决策）
+        val conversationHistory = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
         val votes = mutableListOf<VoteRecord>()
         for (voter in voters) {
-            val target = pkPlayers.random().playerIndex
+            val voterPersona = personas[voter.personaId]
+            val target = if (voterPersona != null) {
+                try {
+                    val decision = withTimeoutOrNull(10_000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.decideVote(voterPersona, voter, engine.state, conversationHistory)
+                        }
+                    }
+                    if (decision != null && pkPlayers.any { it.playerIndex == decision }) decision
+                    else pkPlayers.random().playerIndex
+                } catch (_: Exception) {
+                    pkPlayers.random().playerIndex
+                }
+            } else {
+                pkPlayers.random().playerIndex
+            }
             votes.add(VoteRecord().apply {
                 voterIndex = voter.playerIndex
                 this.targetIndex = target

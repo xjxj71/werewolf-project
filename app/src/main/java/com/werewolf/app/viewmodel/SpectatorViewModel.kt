@@ -172,12 +172,12 @@ class SpectatorViewModel @Inject constructor(
 
             // 狼人选择刀人目标（选一头狼做代表，用LLM决策）
             val wolf = wolves.random()
-            val persona = personas[wolf.personaId]
-            val target = if (persona != null) {
+            val wolfPersona = personas[wolf.personaId]
+            val target = if (wolfPersona != null) {
                 try {
                     val decision = withTimeoutOrNull(10_000) {
                         withContext(Dispatchers.IO) {
-                            aiEngine.makeNightDecision("wolf", persona, wolf, engine.state, buildSecretInfo(wolf))
+                            aiEngine.makeNightDecision("wolf", wolfPersona, wolf, engine.state, buildSecretInfo(wolf))
                         }
                     }
                     val t = decision?.targetIndex ?: -1
@@ -194,7 +194,7 @@ class SpectatorViewModel @Inject constructor(
             // 记录夜晚操作
             gameRecorder.recordNightAction(engine.state.currentRound, "wolf", wolf.playerIndex, target, "kill", null)
 
-            val persona = personas[wolf.personaId]
+            val persona = wolfPersona
             val name = persona?.name ?: "${wolf.playerIndex}号"
             if (target == wolf.playerIndex) {
                 addSystem("🔪", "${wolf.playerIndex}号 $name 选择自刀 ${target}号 🗡️")
@@ -659,7 +659,7 @@ class SpectatorViewModel @Inject constructor(
                 voterIndex = voter.playerIndex
                 this.targetIndex = target
             })
-            val persona = personas[voter.personaId]
+            val persona = voterPersona
             val name = persona?.name ?: "${voter.playerIndex}号"
             addSystem("🗳️", "${voter.playerIndex}号 $name 投票 → ${target}号")
             gameRecorder.recordVote(engine.state.currentRound, voter.playerIndex, target)

@@ -78,10 +78,12 @@ public class ApiConfig {
     }
 
     /**
-     * TTS 是否就绪（未配置则纯文字模式，配置了必须测试通过）
+     * TTS 是否就绪（配置了 Key 即可使用，不需要预先测试通过）
+     * 未配置 → false（跳过 TTS，纯文字模式）
+     * 已配置 → true（直接尝试播放，失败自然降级）
      */
     public boolean isTtsReady() {
-        return !isTtsConfigured() || ttsTestPassed;
+        return isTtsConfigured();
     }
 
     /**
@@ -92,10 +94,10 @@ public class ApiConfig {
     }
 
     /**
-     * 整体是否可以开始游戏
+     * 整体是否可以开始游戏（只检查 LLM，TTS 是可选增强）
      */
     public boolean isReady() {
-        return isLlmReady() && isTtsReady();
+        return isLlmReady();
     }
 
     /**

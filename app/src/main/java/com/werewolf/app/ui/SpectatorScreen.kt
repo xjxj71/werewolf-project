@@ -179,7 +179,7 @@ fun SpectatorConfigScreen(
                 text = {
                     val msgs = mutableListOf<String>()
                     if (!checkVM.apiConfig.isLlmReady()) msgs.add("• LLM 文字模型：未配置或未测试通过")
-                    if (!checkVM.apiConfig.isTtsReady()) msgs.add("• TTS 语音模型：已填 Key 但未测试通过")
+                    if (!checkVM.apiConfig.isTtsConfigured()) msgs.add("• TTS 语音：未配置 API Key（纯文字模式）")
                     Text("请先完成以下配置：\n${msgs.joinToString("\n")}\n\n前往设置 → 测试连接")
                 },
                 confirmButton = {

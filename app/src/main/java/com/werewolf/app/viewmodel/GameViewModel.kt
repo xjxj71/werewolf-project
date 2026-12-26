@@ -2,25 +2,35 @@ package com.werewolf.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.util.Log
 import com.werewolf.ai.AIDecisionEngine
+import com.werewolf.app.service.AudioPrefs
+import com.werewolf.app.service.BgmPlayer
 import com.werewolf.app.service.TTSPlayer
 import com.werewolf.app.ui.loadPersonasFromPrefs
 import com.werewolf.data.db.GameDao
+import com.werewolf.data.entity.GamePlayerEntity
 import com.werewolf.data.entity.GameSessionEntity
 import com.werewolf.engine.GameEngine
 import com.werewolf.engine.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 // ========== UI 状态 ==========
@@ -52,14 +62,33 @@ sealed class GameUiState {
         val currentSpeaker: Int? = null,  // 正在发言的玩家编号
         val needsSpeechOrderSelect: Boolean = false,  // 警长需要选发言顺序
         val needsBadgeSelect: Boolean = false,  // 真人警长需要选择警徽处理
-        val badgeTargets: List<Int> = emptyList()  // 可转移的玩家编号列表
+        val badgeTargets: List<Int> = emptyList(),  // 可转移的玩家编号列表
+        val needsHunterShoot: Boolean = false,  // 真人猎人需要选择开枪目标
+        val needsWolfKingTake: Boolean = false,  // 真人狼王需要选择带走目标
+        val needsElectionVote: Boolean = false,  // 真人需要投票选警长（候选人在 votableTargets）
+        /** 对局开始时间戳，用于顶部总计时显示 */
+        val startedAt: Long = System.currentTimeMillis(),
+        /** BGM 音量（0..1） */
+        val bgmVolume: Float = AudioPrefs.DEFAULT_BGM,
+        /** 玩家语音音量（0..1） */
+        val voiceVolume: Float = AudioPrefs.DEFAULT_VOICE,
+        /** 观战视角（civilian/god/wolf/seer/witch） */
+        val spectatorPerspective: String = "civilian",
+        /** 是否观战模式 */
+        val isSpectator: Boolean = false,
+        /** 当前是否正在播放玩家语音 */
+        val isTtsPlaying: Boolean = false,
+        /** 对局播放倍速（1.0/1.5/2.0/3.0），只影响语音播放和流程节奏 */
+        val playbackSpeed: Float = 1.0f
     ) : GameUiState()
 
     data class GameOver(
         val winner: String,
         val players: List<PlayerInfo>,
         val messages: List<ChatMessage>,
-        val humanRole: Role?
+        val humanRole: Role?,
+        val rounds: Int = 0,
+        val durationMs: Long = 0
     ) : GameUiState()
 }
 
@@ -70,7 +99,10 @@ data class PlayerInfo(
     val role: Role,
     val isAlive: Boolean,
     val isHuman: Boolean,
-    val diedReason: String? = null
+    val diedReason: String? = null,
+    val idiotRevealed: Boolean = false,
+    /** 本局累计发言用时（毫秒） */
+    val speechMs: Long = 0
 )
 
 data class ChatMessage(
@@ -78,8 +110,18 @@ data class ChatMessage(
     val emoji: String,
     val content: String,
     val isSystem: Boolean = false,
-    val isMe: Boolean = false
-)
+    val isMe: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis(),
+    /** 本条发言用时（毫秒），仅发言消息有 */
+    val durationMs: Long? = null,
+    /** 唯一消息 id，作为列表 key 使用（sender+content 会重复） */
+    val id: Long = nextMsgId()
+) {
+    companion object {
+        private val idCounter = java.util.concurrent.atomic.AtomicLong(0)
+        fun nextMsgId(): Long = idCounter.incrementAndGet()
+    }
+}
 
 // ========== ViewModel ==========
 
@@ -90,6 +132,7 @@ class GameViewModel @Inject constructor(
     private val aiEngine: AIDecisionEngine,
     private val gameRepository: GameRepository,
     private val ttsPlayer: TTSPlayer,
+    private val bgmPlayer: BgmPlayer,
     private val gameRecorder: GameRecorder,
     private val gameDao: GameDao,
     private val gameSaveManager: GameSaveManager
@@ -98,7 +141,7 @@ class GameViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<GameUiState>(GameUiState.Idle)
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
 
-    private val humanPlayerIndex = 1 // 真人固定为1号
+    private var humanPlayerIndex = 1
     private val messages = mutableListOf<ChatMessage>()
     private var personas: Map<String, AIPersona> = emptyMap()
     private var currentBoardSize = 6
@@ -113,11 +156,16 @@ class GameViewModel @Inject constructor(
     /** 警长指定的发言起始位置（null=默认顺序） */
     private var speechOrderStartIndex: Int? = null
 
+    /** 当前白天的发言顺序列表（用于真人发言后恢复剩余AI发言顺序） */
+    private var currentDaySpeechOrder: List<Player> = emptyList()
+
     /** 真人警长是否需要选择发言顺序 */
     private var needsSpeechOrderSelect: Boolean = false
 
     /** 真人是否需要投票选警长 */
     private var needsElectionVote: Boolean = false
+    /** 本局是否已经举行过警长竞选（防止平票后重复竞选） */
+    private var policeElectionHeld: Boolean = false
     /** 警长竞选中已收集的AI投票 */
     private var pendingElectionAIVotes = mutableMapOf<Int, Int>()
     /** 警长竞选候选人编号列表 */
@@ -129,6 +177,42 @@ class GameViewModel @Inject constructor(
     private var daybreakDeadProcessed = false
     /** 是否正在等待真人输入（gameLoop暂停标记） */
     private var waitingForHuman = false
+    /** 是否已处理过游戏结束（processPhase 和 gameLoop 出口都会走到，防止重复结算/重复写库） */
+    private var gameOverHandled = false
+    /** 投票出局后等待真人执行猎枪/狼王带人时，暂存的出局玩家（完成后继续警徽等后续流程） */
+    private var pendingVoteOutPlayer: Player? = null
+    /** 是否观战模式（无真人玩家） */
+    private var isSpectatorGame = false
+    /** 观战视角：civilian（平民，默认）/ god（上帝）/ wolf / seer / witch */
+    private var spectatorPerspective = "civilian"
+    /** 本局每个玩家累计发言用时（毫秒） */
+    private val playerSpeechMs = mutableMapOf<Int, Long>()
+    /** 真人开始发言的时间戳（计算真人发言用时） */
+    private var humanSpeechStartMs = 0L
+    private var bgmVolume = AudioPrefs.DEFAULT_BGM
+    private var voiceVolume = AudioPrefs.DEFAULT_VOICE
+    private var playbackSpeed = 1.0f
+
+    // ========== 发言文字与语音同步流水线 ==========
+    // 生成发言（LLM）可以提前跑，但文字的显示与语音播放由同一个串行队列按顺序执行：
+    // 轮到某位玩家时才显示他的文字并播放他的语音，播完才显示/播放下一——文字与语音始终同步
+    private data class SpokenMessage(
+        val id: Long,
+        val sender: String,
+        val emoji: String,
+        val content: String,
+        val prefix: String,
+        val voiceId: String?,
+        val durationMs: Long?
+    )
+
+    private val speechChannel = Channel<SpokenMessage>(Channel.UNLIMITED)
+    private val pendingSpeechCount = AtomicInteger(0)
+    private val speechLineId = AtomicLong(0)
+    private val pendingSpeechLines = LinkedHashMap<Long, String>()
+    private var speechWorkerJob: Job? = null
+    @Volatile
+    private var isTtsPlayingFlag = false
 
     // ========== 游戏配置 ==========
 
@@ -138,11 +222,22 @@ class GameViewModel @Inject constructor(
 
     // ========== 开始游戏 ==========
 
-    fun startGame(boardSize: Int, hasGuard: Boolean = true) {
+    fun startGame(boardSize: Int, hasGuard: Boolean = true, humanSeatIndex: Int = 1, humanRoleName: String? = null, spectatorPerspective: String = "civilian") {
         viewModelScope.launch {
             try {
                 _uiState.value = GameUiState.Configuring(selectedBoard = boardSize, hasGuard = hasGuard)
                 currentBoardSize = boardSize
+                humanPlayerIndex = humanSeatIndex
+                this@GameViewModel.spectatorPerspective = spectatorPerspective
+                playerSpeechMs.clear()
+                humanSpeechStartMs = 0L
+                bgmVolume = AudioPrefs.bgmVolume(context)
+                voiceVolume = AudioPrefs.voiceVolume(context)
+                ttsPlayer.setVolume(voiceVolume)
+                bgmPlayer.setVolume(bgmVolume)
+                playbackSpeed = 1.0f
+                ttsPlayer.setPlaybackSpeed(playbackSpeed)
+                resetSpeechPipeline()
 
                 val config = when (boardSize) {
                     6 -> BoardConfig.create6Player()
@@ -154,11 +249,20 @@ class GameViewModel @Inject constructor(
 
                 loadPersonas()
 
-                val state = engine.newGame(config, humanPlayerIndex, null)
+                val humanRoleEnum = humanRoleName?.let { try { Role.valueOf(it) } catch (_: Exception) { null } }
+                val state = engine.newGame(config, humanPlayerIndex, humanRoleEnum)
                 val human = state.players.firstOrNull { it.isHuman }
+                isSpectatorGame = human == null
 
                 messages.clear()
                 wolfChatMessages.clear()
+                pendingVoteOutPlayer = null
+                needsSpeechOrderSelect = false
+                needsElectionVote = false
+                policeElectionHeld = false
+                nightResolved = false
+                gameOverHandled = false
+                currentDaySpeechOrder = emptyList()
                 addSystemMessage("📢", "游戏开始！${boardSize}人局")
                 if (human != null) {
                     addSystemMessage("🎲", "你的身份：${human.role.emoji} ${human.role.displayName}")
@@ -166,29 +270,116 @@ class GameViewModel @Inject constructor(
 
                 assignPersonas(state)
 
-                // 创建对局记录
+                // 创建对局记录（Room 必须在 IO 线程访问，主线程访问会抛 IllegalStateException）
                 try {
-                    val gameEntity = GameSessionEntity().apply {
-                        boardType = "$boardSize"
-                        humanPlayerId = human?.playerIndex ?: 1
-                        humanRole = human?.role?.name ?: "VILLAGER"
-                        gameMode = "human"
-                        status = "playing"
-                        createdAt = System.currentTimeMillis()
+                    withContext(Dispatchers.IO) {
+                        gameDao.abandonPlayingGames()
+                        val gameEntity = GameSessionEntity().apply {
+                            boardType = "$boardSize"
+                            humanPlayerId = human?.playerIndex ?: 0
+                            humanRole = human?.role?.name ?: "SPECTATOR"
+                            gameMode = if (human != null) "human" else "spectator"
+                            status = "playing"
+                            createdAt = System.currentTimeMillis()
+                        }
+                        val gameId = gameDao.insertGame(gameEntity)
+                        gameDao.insertPlayers(state.players.map { p ->
+                            GamePlayerEntity().apply {
+                                this.gameId = gameId
+                                playerIndex = p.playerIndex
+                                isHuman = p.isHuman
+                                role = p.role.name
+                                camp = p.role.camp
+                                personaId = p.personaId
+                                isAlive = p.isAlive
+                            }
+                        })
+                        gameRecorder.startRecording(gameId)
                     }
-                    val gameId = gameDao.insertGame(gameEntity)
-                    gameRecorder.startRecording(gameId)
                 } catch (e: Exception) {
-                    // Room 写入失败不影响游戏进行
+                    Log.e("GameVM", "创建对局记录失败: ${e.message}", e)
                 }
 
+                bgmPlayer.setNight(isNightPhase(state.currentPhase))
                 gameLoop()
             } catch (e: Exception) {
+                Log.e("GameVM", "startGame 失败: ${e.message}", e)
                 _uiState.value = GameUiState.Idle
             }
         }
     }
 
+
+    suspend fun continueGame(): Boolean {
+        return try {
+            _uiState.value = GameUiState.Configuring()
+            val result = gameSaveManager.loadGame(engine) ?: run {
+                Log.e("GameVM", "读档失败：存档为空或解析异常")
+                _uiState.value = GameUiState.Idle
+                return false
+            }
+            val (boardSize, savedPersonas) = result
+            currentBoardSize = boardSize
+            personas = savedPersonas.ifEmpty { emptyMap() }
+
+            val state = engine.state
+            val human = state.players.firstOrNull { it.isHuman }
+
+            // 存档里的对局已经结束（例如旧版本观战模式残留的存档）：不要再次进入结算，直接清掉存档回首页
+            if (state.isGameOver) {
+                Log.w("GameVM", "存档已是对局结束状态，清理后回首页")
+                gameSaveManager.deleteSave()
+                _hasSave.value = false
+                _uiState.value = GameUiState.Idle
+                return false
+            }
+
+            isSpectatorGame = human == null
+            playerSpeechMs.clear()
+            humanSpeechStartMs = 0L
+            bgmVolume = AudioPrefs.bgmVolume(context)
+            voiceVolume = AudioPrefs.voiceVolume(context)
+            ttsPlayer.setVolume(voiceVolume)
+            bgmPlayer.setVolume(bgmVolume)
+            playbackSpeed = 1.0f
+            ttsPlayer.setPlaybackSpeed(playbackSpeed)
+            resetSpeechPipeline()
+
+            // 存档中真人可能在任意座位，必须恢复座位号，
+            // 否则投票/夜间行动/录制会全部记到 1 号位头上
+            if (human != null) {
+                humanPlayerIndex = human.playerIndex
+            }
+
+            messages.clear()
+            wolfChatMessages.clear()
+            pendingVoteOutPlayer = null
+            needsSpeechOrderSelect = false
+            needsElectionVote = false
+            policeElectionHeld = state.policeChief != null || state.currentRound > 1
+            nightResolved = false
+            gameOverHandled = false
+            // 读档后恢复录制：找到这局未完成的对局记录，继续往里写回放数据
+            val playingId = withContext(Dispatchers.IO) { gameDao.getPlayingGames().firstOrNull()?.id }
+            if (playingId != null && playingId > 0) {
+                gameRecorder.startRecording(playingId)
+            }
+            currentDaySpeechOrder = emptyList()
+            addSystemMessage("📢", "已加载存档，继续游戏")
+            if (human != null) {
+                addSystemMessage("🎲", "你的身份：" + human.role.emoji + " " + human.role.displayName)
+            }
+
+            updatePlayingState()
+            bgmPlayer.setNight(isNightPhase(state.currentPhase))
+            gameLoop()
+            true
+        } catch (e: Exception) {
+            Log.e("GameVM", "continueGame 失败: ${e.message}", e)
+            _uiState.value = GameUiState.Idle
+            false
+        }
+    }
     // ========== 阶段处理 ==========
 
     private suspend fun processPhase() {
@@ -197,6 +388,7 @@ class GameViewModel @Inject constructor(
 
         val state = engine.state
         val phase = state.currentPhase
+        bgmPlayer.setNight(isNightPhase(phase))
 
         // 真人已死亡：跳过需要真人操作的夜晚阶段，直接让 AI 处理
         val human = state.players.firstOrNull { it.isHuman }
@@ -222,42 +414,31 @@ class GameViewModel @Inject constructor(
     private suspend fun handleWolfNight(humanDead: Boolean = false) {
         nightResolved = false
         addSystemMessage("🌙", "天黑请闭眼...")
-        addSystemMessage("🐺", "狼人请睁眼，开始讨论刀谁...")
 
         val wolves = engine.state.aliveWolves
-
-        // AI 狼人之间讨论（私聊消息，只有狼人可见）
-        addWolfChat("system", "🐺", "狼人讨论开始...")
-        for (wolf in wolves) {
-            if (wolf.isHuman) continue
-            val persona = personas[wolf.personaId] ?: continue
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    aiEngine.generateSpeech(persona, wolf, engine.state,
-                        wolfChatMessages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                        "你是狼人，和狼队友讨论今晚刀谁。说出你的建议和理由。")
-                }
-                addWolfChat(persona.name, persona.emoji, result.content)
-            } catch (_: Exception) {
-                addWolfChat(persona.name, persona.emoji, "我觉得随便刀一个都行...")
-            }
-        }
-
         val human = engine.state.players.firstOrNull { it.isHuman }
-        if (human != null && human.role == Role.WEREWOLF && human.isAlive && !humanDead) {
-            // 真人狼人且存活：让真人选择刀谁
+
+        if (human != null && (human.role == Role.WEREWOLF || human.role == Role.WOLF_KING)
+            && human.isAlive && !humanDead) {
+            // 真人狼人/狼王且存活：让真人选择刀谁
+            addSystemMessage("🐺", "狼人请睁眼，开始讨论刀谁...")
             waitingForHuman = true
             updatePlayingState(needsInput = true, inputPrompt = "和队友讨论完毕，选择要刀杀的目标（可自刀）")
         } else {
-            // 真人死亡或不是狼人：AI 自行决定
+            // 非狼人视角（平民/神职/观战非狼视角）不显示狼人阶段细节
+            if (viewerSeesRole(Role.WEREWOLF)) {
+                addSystemMessage("🐺", "狼人请睁眼，选择今晚袭击的目标...")
+            }
+            // AI 狼人直接决策（去掉逐个讨论的串行 LLM 调用，缩短夜晚等待）
             if (wolves.isNotEmpty()) {
-                val aiWolf = wolves.random()
+                val aiWolf = wolves.filter { !it.isHuman }.randomOrNull() ?: wolves.random()
                 val persona = personas[aiWolf.personaId]
                 val target = if (persona != null) {
                     try {
-                        val decision = withTimeoutOrNull(10_000) {
+                        val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                        val decision = withTimeoutOrNull(30_000) {
                             withContext(Dispatchers.IO) {
-                                aiEngine.makeNightDecision("wolf", persona, aiWolf, engine.state, buildSecretInfo(aiWolf))
+                                aiEngine.makeNightDecision("wolf", persona, aiWolf, engine.state, buildSecretInfo(aiWolf), chatContext)
                             }
                         }
                         val t = decision?.targetIndex ?: -1
@@ -270,13 +451,20 @@ class GameViewModel @Inject constructor(
                     engine.getRandomTargetIncludingSelf(aiWolf.playerIndex)
                 }
                 engine.wolfKill(target)
-                addSystemMessage("🔪", "狼人选择了目标")
+                if (viewerSeesRole(Role.WEREWOLF)) {
+                    addSystemMessage("🔪", "狼人选择袭击 ${target}号")
+                }
+                gameRecorder.recordNightAction(engine.state.currentRound, "wolf", aiWolf.playerIndex, target, "kill", null)
             }
+            // 夜间行动完成，推进到下一阶段（预言家/女巫/天亮），否则 gameLoop 会重复执行本阶段
+            engine.advancePhase()
         }
     }
 
     private suspend fun handleGuardNight(humanDead: Boolean = false) {
-        addSystemMessage("🛡️", "守卫请睁眼，选择要守护的人")
+        if (viewerSeesRole(Role.GUARD)) {
+            addSystemMessage("🛡️", "守卫请睁眼，选择要守护的人")
+        }
 
         val human = engine.state.players.firstOrNull { it.isHuman }
         if (human != null && human.role == Role.GUARD && human.isAlive && !humanDead) {
@@ -288,9 +476,10 @@ class GameViewModel @Inject constructor(
                 val persona = personas[guard.personaId]
                 val target = if (persona != null) {
                     try {
-                        val decision = withTimeoutOrNull(10_000) {
+                        val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                        val decision = withTimeoutOrNull(30_000) {
                             withContext(Dispatchers.IO) {
-                                aiEngine.makeNightDecision("guard", persona, guard, engine.state, buildSecretInfo(guard))
+                                aiEngine.makeNightDecision("guard", persona, guard, engine.state, buildSecretInfo(guard), chatContext)
                             }
                         }
                         val t = decision?.targetIndex ?: -1
@@ -304,12 +493,22 @@ class GameViewModel @Inject constructor(
                     0
                 }
                 engine.guardProtect(target)
+                gameRecorder.recordNightAction(
+                    engine.state.currentRound, "guard", guard.playerIndex,
+                    if (target > 0) target else null,
+                    if (target > 0) "protect" else "skip", null
+                )
             }
+            // 守卫行动完成（或无守卫），推进到狼人阶段
+            engine.advancePhase()
         }
     }
 
     private suspend fun handleSeerNight(humanDead: Boolean = false) {
-        addSystemMessage("🔮", "预言家请睁眼，选择要查验的人")
+        val showSeerInfo = viewerSeesRole(Role.SEER)
+        if (showSeerInfo) {
+            addSystemMessage("🔮", "预言家请睁眼，选择要查验的人")
+        }
 
         val human = engine.state.players.firstOrNull { it.isHuman }
         if (human != null && human.role == Role.SEER && human.isAlive && !humanDead) {
@@ -321,9 +520,10 @@ class GameViewModel @Inject constructor(
                 val persona = personas[seer.personaId]
                 val target = if (persona != null) {
                     try {
-                        val decision = withTimeoutOrNull(10_000) {
+                        val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                        val decision = withTimeoutOrNull(30_000) {
                             withContext(Dispatchers.IO) {
-                                aiEngine.makeNightDecision("seer", persona, seer, engine.state, buildSecretInfo(seer))
+                                aiEngine.makeNightDecision("seer", persona, seer, engine.state, buildSecretInfo(seer), chatContext)
                             }
                         }
                         val t = decision?.targetIndex ?: -1
@@ -337,13 +537,21 @@ class GameViewModel @Inject constructor(
                 }
                 val result = engine.seerCheck(target)
                 val resultText = if (result == "wolf") "狼人" else "好人"
-                addSystemMessage("🔍", "预言家查验 ${target}号 是 $resultText")
+                if (showSeerInfo) {
+                    addSystemMessage("🔍", "预言家查验 ${target}号 是 $resultText")
+                }
+                gameRecorder.recordNightAction(engine.state.currentRound, "seer", seer.playerIndex, target, "check", result)
             }
+            // 查验完成（或无预言家），推进到女巫阶段
+            engine.advancePhase()
         }
     }
 
     private suspend fun handleWitchNight(humanDead: Boolean = false) {
-        addSystemMessage("🧪", "女巫请睁眼")
+        val showWitchInfo = viewerSeesRole(Role.WITCH)
+        if (showWitchInfo) {
+            addSystemMessage("🧪", "女巫请睁眼")
+        }
 
         val state = engine.state
         val human = state.players.firstOrNull { it.isHuman }
@@ -364,59 +572,82 @@ class GameViewModel @Inject constructor(
             if (witchPlayer != null) {
                 val persona = personas[witchPlayer.personaId]
                 val witchName = persona?.name ?: "${witchPlayer.playerIndex}号女巫"
+                if (showWitchInfo) {
+                    if (wolfTarget != null) addSystemMessage("👁️", "今晚被刀的是 ${wolfTarget}号")
+                    else addSystemMessage("👁️", "今晚无人被刀")
+                }
                 if (persona != null) {
+                    var llmFailed = false
                     try {
-                        val decision = withContext(Dispatchers.IO) {
-                            aiEngine.makeNightDecision("witch", persona, witchPlayer, state, buildSecretInfo(witchPlayer))
+                        val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                        val decision = withTimeoutOrNull(30_000) {
+                            withContext(Dispatchers.IO) {
+                                aiEngine.makeNightDecision("witch", persona, witchPlayer, state, buildSecretInfo(witchPlayer), chatContext)
+                            }
                         }
-                        when (decision.action) {
-                            "save" -> {
-                                if (wolfTarget != null && !state.isWitchSaveUsed) {
-                                    val success = engine.witchSave(wolfTarget)
-                                    if (success) addSystemMessage("💚", "$witchName 救了 ${wolfTarget}号")
+                        if (decision != null && decision.action != "error" && decision.action.isNotBlank()) {
+                            when (decision.action) {
+                                "save" -> {
+                                    if (wolfTarget != null && !state.isWitchSaveUsed) {
+                                        val success = engine.witchSave(wolfTarget)
+                                        if (success) {
+                                            addSystemMessageIf(showWitchInfo, "💚", "$witchName 救了 ${wolfTarget}号")
+                                            gameRecorder.recordNightAction(state.currentRound, "witch", witchPlayer.playerIndex, wolfTarget, "save", "success")
+                                        } else {
+                                            addSystemMessageIf(showWitchInfo, "⏭️", "$witchName 无法救下 ${wolfTarget}号，跳过了用药")
+                                        }
+                                    } else {
+                                        addSystemMessageIf(showWitchInfo, "⏭️", "$witchName 跳过了用药")
+                                    }
+                                }
+                                "poison" -> {
+                                    val tIdx = decision.targetIndex
+                                    if (tIdx > 0 && !state.isWitchPoisonUsed) {
+                                        engine.witchPoison(tIdx)
+                                        addSystemMessageIf(showWitchInfo, "☠️", "$witchName 毒杀了 ${tIdx}号")
+                                        gameRecorder.recordNightAction(state.currentRound, "witch", witchPlayer.playerIndex, tIdx, "poison", null)
+                                    } else {
+                                        addSystemMessageIf(showWitchInfo, "⏭️", "$witchName 跳过了用药")
+                                    }
+                                }
+                                else -> {
+                                    addSystemMessageIf(showWitchInfo, "⏭️", "$witchName 跳过了用药")
+                                    gameRecorder.recordNightAction(state.currentRound, "witch", witchPlayer.playerIndex, null, "skip", null)
                                 }
                             }
-                            "poison" -> {
-                                val tIdx = decision.targetIndex
-                                if (tIdx > 0 && !state.isWitchPoisonUsed) {
-                                    engine.witchPoison(tIdx)
-                                    addSystemMessage("☠️", "$witchName 毒杀了 ${tIdx}号")
-                                }
-                            }
-                            else -> {
-                                addSystemMessage("⏭️", "$witchName 跳过了用药")
-                            }
+                        } else {
+                            llmFailed = true
                         }
                     } catch (_: Exception) {
-                        // LLM 失败，降级为救人（如果有目标且解药可用）
-                        fallbackWitchAction(witchPlayer, wolfTarget, witchName, state)
+                        llmFailed = true
+                    }
+                    if (llmFailed) {
+                        // LLM 超时或异常，降级为救人（避免游戏卡住）
+                        if (wolfTarget != null && !state.isWitchSaveUsed && engine.witchSave(wolfTarget)) {
+                            addSystemMessageIf(showWitchInfo, "💚", "$witchName 救了 ${wolfTarget}号")
+                            gameRecorder.recordNightAction(state.currentRound, "witch", witchPlayer.playerIndex, wolfTarget, "save", "success")
+                        } else {
+                            addSystemMessageIf(showWitchInfo, "⏭️", "$witchName 跳过了用药")
+                        }
                     }
                 } else {
-                    // persona 为空，降级决策
-                    fallbackWitchAction(witchPlayer, wolfTarget, witchName, state)
+                    // persona 为空，降级跳过
+                    addSystemMessageIf(showWitchInfo, "⏭️", "$witchName 跳过了用药")
                 }
             }
-        }
-    }
-
-    /** AI女巫降级决策：LLM失败或persona为空时的兜底逻辑 */
-    private fun fallbackWitchAction(witch: Player, wolfTarget: Int?, name: String, state: GameState) {
-        // 优先救人：如果有被刀目标且解药可用
-        if (wolfTarget != null && !state.isWitchSaveUsed) {
-            val success = engine.witchSave(wolfTarget)
-            if (success) addSystemMessage("💚", "$name 救了 ${wolfTarget}号")
-            else addSystemMessage("⏭️", "$name 跳过了用药")
-        } else {
-            addSystemMessage("⏭️", "$name 跳过了用药")
+            // 女巫行动完成（或无女巫），夜晚行动全部结束，推进到天亮
+            engine.advancePhase()
         }
     }
 
     // ========== 天亮 ==========
 
     private suspend fun handleDaybreak() {
-        // 如果已经结算过（猎人开枪后resume回来），直接推进
+        // 如果已经结算过（猎人开枪后resume回来），先处理警长夜间死亡的警徽，再推进
         if (nightResolved) {
-            engine.advancePhase()
+            if (!processNightChiefBadge()) {
+                engine.advancePhase()
+            }
             return
         }
         nightResolved = true
@@ -440,33 +671,13 @@ class GameViewModel @Inject constructor(
             if (player.role == Role.HUNTER && player.diedReason != "poisoned") {
                 addSystemMessage("🔫", "猎人 ${player.playerIndex}号 被杀，可以开枪带走一人")
                 if (player.isHuman) {
-                    val targets = engine.getVotableTargets(player.playerIndex)
-                    waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "作为猎人，选择开枪目标",
-                        votableTargets = targets.map { it.toPlayerInfo() })
+                    promptHunterShoot(player)
                     return // 等真人选择后继续
                 }
-                // AI 猎人决策
-                val persona = personas[player.personaId]
-                val shootTarget = if (persona != null) {
-                    try {
-                        val decision = withTimeoutOrNull(10_000) {
-                            withContext(Dispatchers.IO) {
-                                aiEngine.makeNightDecision("hunter", persona, player, engine.state, buildSecretInfo(player))
-                            }
-                        }
-                        val t = decision?.targetIndex ?: -1
-                        if (t > 0 && engine.state.alivePlayers.any { it.playerIndex == t }) t
-                        else engine.getRandomTarget(player.playerIndex)
-                    } catch (_: Exception) {
-                        engine.getRandomTarget(player.playerIndex)
-                    }
-                } else {
-                    engine.getRandomTarget(player.playerIndex)
-                }
-                engine.hunterShoot(player.playerIndex, shootTarget)
-                val name = persona?.name ?: "${player.playerIndex}号"
-                addSystemMessage("🔫", "$name 开枪带走了 ${shootTarget}号")
+                // AI 猎人决策（命中狼王/猎人会继续连锁）
+                val shot = handleDeadHunterShoot(player)
+
+                if (handleDeathChain(shot)) return
 
                 if (engine.state.isGameOver) {
                     handleGameOver()
@@ -475,20 +686,79 @@ class GameViewModel @Inject constructor(
             }
         }
 
-        engine.advancePhase()
+        // 夜间死亡的狼王（例如被自刀、被猎人射杀），非毒杀时可以带走一人
+        val deadWolfKing = dead.firstOrNull { it.role == Role.WOLF_KING && it.diedReason != "poisoned" }
+        if (deadWolfKing != null && handleDeathChain(deadWolfKing)) return
+        if (engine.state.isGameOver) {
+            handleGameOver()
+            return
+        }
+
+        // 警长夜间死亡，处理警徽（返回 true 表示已等待真人选择）
+        if (!processNightChiefBadge()) {
+            engine.advancePhase()
+        }
+    }
+
+    /**
+     * 警长夜间死亡后的警徽处理
+     * @return true 表示已弹窗等待真人选择，调用方应暂停；AI 决策则同步完成后返回 false
+     */
+    private suspend fun processNightChiefBadge(): Boolean {
+        val state = engine.state
+        val chiefIndex = state.policeChief ?: return false
+        if (state.isPoliceBadgeDestroyed) return false
+        val chief = state.players.firstOrNull { it.playerIndex == chiefIndex } ?: return false
+        if (chief.isAlive) return false
+
+        addSystemMessage("⭐", "警长 ${chiefIndex}号 夜间死亡，请处理警徽")
+        val aliveIndices = state.alivePlayers.map { it.playerIndex }
+        if (aliveIndices.isEmpty()) return false
+
+        if (chief.isHuman) {
+            waitingForHuman = true
+            updatePlayingState(needsBadgeSelect = true, badgeTargets = aliveIndices + listOf(-1))
+            return true
+        }
+
+        handleAIBadgeDecision(chief, aliveIndices)
+        return false
     }
 
     private suspend fun handleLastWords() {
-        val dead = engine.state.players.filter {
-            !it.isAlive && it.diedRound == engine.state.currentRound
+        val state = engine.state
+        // 投票出局遗言：仅出局玩家本人；否则首夜死亡遗言
+        val dead = if (state.isLastWordsAfterVote) {
+            val idx = state.lastWordsPlayerIndex
+            state.players.filter { it.playerIndex == idx && !it.isAlive }
+        } else {
+            if (state.currentRound != 1) {
+                // 只有首夜出局玩家有遗言，其他夜晚不进入遗言
+                engine.advancePhase()
+                return
+            }
+            state.players.filter { !it.isAlive && it.diedRound == state.currentRound }
         }
+        if (dead.isEmpty()) {
+            engine.advancePhase()
+            return
+        }
+        val deadInfos = dead.map { it.toPlayerInfo() }
+        updatePlayingState(deadThisRound = deadInfos)
 
         for (player in dead) {
             if (player.isHuman) {
+                // 先等前面已入队的遗言说完，再让真人发言
+                awaitSpeechIdle()
                 // 真人玩家死亡 — 等待输入遗言
                 addSystemMessage("💀", "${player.playerIndex}号 你已死亡，请发表遗言")
                 waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "发表你的遗言（遗言结束后你将无法参与后续操作）")
+                startHumanSpeechTimer()
+                updatePlayingState(
+                    needsInput = true,
+                    inputPrompt = "发表你的遗言（遗言结束后你将无法参与后续操作）",
+                    deadThisRound = deadInfos
+                )
                 return // 等真人输入完再继续
             }
 
@@ -496,26 +766,34 @@ class GameViewModel @Inject constructor(
             val name = persona?.name ?: "${player.playerIndex}号"
             addSystemMessage("💀", "${player.playerIndex}号 $name 发表遗言")
             if (persona != null) {
+                val startMs = System.currentTimeMillis()
+                val historySnapshot = recentConversation(10)
                 try {
-                    val result = withTimeoutOrNull(15_000) {
+                    val result = withTimeoutOrNull(30_000) {
                         withContext(Dispatchers.IO) {
                             aiEngine.generateSpeech(persona, player, engine.state,
-                                messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
+                                historySnapshot,
                                 "你已死亡，发表遗言")
                         }
                     }
+                    val elapsed = System.currentTimeMillis() - startMs
+                    recordSpeechTime(player.playerIndex, elapsed)
                     if (result != null) {
-                        addChatMessage(persona.name, persona.emoji, result.content)
-                        playTTS(result.content, persona.voiceId)
+                        enqueueSpokenMessage(chatSender(player), persona.emoji, result.content, persona.voiceId, durationMs = elapsed)
                     } else {
-                        addChatMessage(name, persona.emoji, "我...不知道该说什么...")
+                        enqueueSpokenMessage(chatSender(player), persona.emoji, "我...不知道该说什么...", persona.voiceId, durationMs = elapsed)
                     }
                 } catch (_: Exception) {
-                    addChatMessage(name, persona.emoji, "我...不知道该说什么...")
+                    val elapsed = System.currentTimeMillis() - startMs
+                    recordSpeechTime(player.playerIndex, elapsed)
+                    enqueueSpokenMessage(chatSender(player), persona.emoji, "我...不知道该说什么...", persona.voiceId, durationMs = elapsed)
                 }
             }
         }
 
+        // 等遗言文字/语音全部说完，再推进到下一阶段（首夜→白天发言；投票出局遗言→下一夜；真人遗言走 onHumanLastWords 自行推进）
+        awaitSpeechIdle()
+        engine.advancePhase()
     }
 
     /**
@@ -525,9 +803,10 @@ class GameViewModel @Inject constructor(
         viewModelScope.launch {
             val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
             val persona = personas[human.personaId]
-            val name = persona?.name ?: "你"
             val emoji = persona?.emoji ?: "👤"
-            addChatMessage(name, emoji, content, isMe = true)
+            val elapsed = takeHumanSpeechDuration()
+            if (elapsed != null) recordSpeechTime(human.playerIndex, elapsed)
+            addChatMessage(chatSender(human), emoji, content, isMe = true, durationMs = elapsed)
             gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, content, human.personaId, false)
             waitingForHuman = false
             updatePlayingState(needsInput = false)
@@ -550,10 +829,7 @@ class GameViewModel @Inject constructor(
         val candidates = mutableListOf<Player>()
         for (player in alivePlayers) {
             if (player.isHuman) {
-                // 真人选择是否参选
-                waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "是否参选警长？")
-                // 简化：真人默认参选
+                // 简化：真人默认参选（后面会进入投票环节）
                 candidates.add(player)
                 addSystemMessage("⭐", "你参选了警长")
             } else {
@@ -569,6 +845,7 @@ class GameViewModel @Inject constructor(
 
         if (candidates.size < 2) {
             addSystemMessage("🤷", "参选人数不足，本次无人当选警长")
+            policeElectionHeld = true
             return
         }
 
@@ -578,23 +855,31 @@ class GameViewModel @Inject constructor(
             if (!cand.isHuman) {
                 val persona = personas[cand.personaId]
                 if (persona != null) {
+                    val startMs = System.currentTimeMillis()
+                    val secretSnapshot = buildSecretInfo(cand)
                     try {
-                        val result = withTimeoutOrNull(15_000) {
+                        val result = withTimeoutOrNull(30_000) {
                             withContext(Dispatchers.IO) {
                                 aiEngine.generateSpeech(persona, cand, engine.state,
                                     "你是参选警长的候选人，请发表竞选宣言",
-                                    buildSecretInfo(cand))
+                                    secretSnapshot)
                             }
                         }
+                        val elapsed = System.currentTimeMillis() - startMs
                         val content = result?.content ?: "请大家投我一票！"
-                        addChatMessage(persona.name, persona.emoji, "【竞选宣言】$content")
-                        playTTS(content, persona.voiceId)
+                        recordSpeechTime(cand.playerIndex, elapsed)
+                        enqueueSpokenMessage(chatSender(cand), persona.emoji, content, persona.voiceId, prefix = "【竞选宣言】", durationMs = elapsed)
                     } catch (_: Exception) {
-                        addChatMessage(persona.name, persona.emoji, "【竞选宣言】请大家投我一票！")
+                        val elapsed = System.currentTimeMillis() - startMs
+                        recordSpeechTime(cand.playerIndex, elapsed)
+                        enqueueSpokenMessage(chatSender(cand), persona.emoji, "请大家投我一票！", persona.voiceId, prefix = "【竞选宣言】", durationMs = elapsed)
                     }
                 }
             }
         }
+
+        // 等所有竞选宣言说完再开始投票
+        awaitSpeechIdle()
 
         // 投票选警长
         addSystemMessage("🗳️", "投票选举警长")
@@ -640,18 +925,26 @@ class GameViewModel @Inject constructor(
         finishElection(electionVotes, candidates, alivePlayers)
     }
 
-    /** 真人提交警长选举投票 */
+    /** 真人提交警长选举投票（candidateIndex <= 0 表示弃票） */
     fun submitElectionVote(candidateIndex: Int) {
         viewModelScope.launch {
             needsElectionVote = false
             val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
-            pendingElectionAIVotes[human.playerIndex] = candidateIndex
-            addSystemMessage("🗳️", "你投了 ${candidateIndex}号 参选警长")
+            if (candidateIndex > 0) {
+                pendingElectionAIVotes[human.playerIndex] = candidateIndex
+                addSystemMessage("🗳️", "你投了 ${candidateIndex}号 参选警长")
+            } else {
+                addSystemMessage("🗳️", "你选择了弃票")
+            }
             waitingForHuman = false
             updatePlayingState(needsInput = false)
 
-            val candidates = engine.state.players.filter { it.playerIndex in electionCandidateIndices || it.playerIndex == candidateIndex }
+            val candidates = engine.state.players.filter { it.playerIndex in electionCandidateIndices }
             finishElection(pendingElectionAIVotes, candidates, engine.state.alivePlayers)
+
+            // 真人当选警长需要选发言顺序（已在 finishElection 里置位，等 onHumanSpeechOrderSelect）
+            if (waitingForHuman || needsSpeechOrderSelect) return@launch
+            if (!engine.state.isGameOver) resumeGameLoop()
         }
     }
 
@@ -661,16 +954,20 @@ class GameViewModel @Inject constructor(
         candidates: List<Player>,
         alivePlayers: List<Player>
     ) {
+        policeElectionHeld = true
         val voteCounts = electionVotes.values.groupingBy { it }.eachCount()
         val maxVotes = voteCounts.maxByOrNull { it.value }?.value ?: 0
         val winners = voteCounts.filter { it.value == maxVotes }.keys.toList()
 
         if (winners.size == 1) {
             val chiefIndex = winners.first()
-            val chief = alivePlayers.first { it.playerIndex == chiefIndex }
-            chief.isPolice = true
-            chief.setHasPoliceBadge(true)
-            engine.state.policeChief = chiefIndex
+            val chief = alivePlayers.firstOrNull { it.playerIndex == chiefIndex }
+            if (chief == null) {
+                addSystemMessage("⚖️", "警长选举异常，无人当选警长")
+                return
+            }
+            // 同步 state 与 Player 的警长状态
+            engine.setPoliceChief(chiefIndex)
             val persona = personas[chief.personaId]
             val name = persona?.name ?: "${chiefIndex}号"
             addSystemMessage("🏆", "$name 当选警长！投票计1.5票")
@@ -709,10 +1006,10 @@ class GameViewModel @Inject constructor(
         val state = engine.state
 
         // 12人局首轮：警长竞选
-        if (currentBoardSize == 12 && state.currentRound == 1 && state.policeChief == null) {
+        if (currentBoardSize == 12 && state.currentRound == 1 && state.policeChief == null && !policeElectionHeld) {
             handlePoliceElection()
-            // 如果真人警长需要选起始位置，先停下来等
-            if (needsSpeechOrderSelect) {
+            // 等真人投选举票 / 真人警长选发言顺序时，必须停在这里，否则选举还没结束就继续发言了
+            if (waitingForHuman || needsSpeechOrderSelect) {
                 return
             }
         }
@@ -735,17 +1032,24 @@ class GameViewModel @Inject constructor(
             alivePlayers.shuffle()
         }
 
+        // 保存发言顺序，供 onHumanSpeech 恢复使用
+        currentDaySpeechOrder = alivePlayers.toList()
+
         // 按顺序发言：AI 到真人停下，真人说完后继续剩余 AI
         for (player in alivePlayers) {
             if (player.isHuman) {
-                // 轮到真人发言，等待用户输入
+                // 先等前面 AI 的语音/文字播完，再轮到真人发言
+                awaitSpeechIdle()
                 waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "轮到你发言了", currentSpeaker = player.playerIndex)
+                startHumanSpeechTimer()
+                updatePlayingState(needsInput = true, inputPrompt = "轮到你发言了", currentSpeaker = player.playerIndex)
                 return
             }
             generateAISpeech(player)
         }
 
+        // 等所有发言文字/语音播放完，再进入投票（文字与语音保持同步）
+        awaitSpeechIdle()
         // 所有发言完毕（纯 AI 模式或真人已死亡），进入投票
         engine.advancePhase()
     }
@@ -754,11 +1058,12 @@ class GameViewModel @Inject constructor(
 
     private suspend fun handleVoting() {
         addSystemMessage("🗳️", "投票时间！请投票选出你认为的狼人")
+        addSystemMessage("⏳", "所有玩家正在思考投票...")
 
         val alivePlayers = engine.state.alivePlayers
-        val conversationHistory = messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+        val conversationHistory = recentConversation(15)
 
-        // 收集所有 AI 投票（并行调用 LLM，超时降级为随机）
+        // 收集所有 AI 投票：全部同时发给 AI，等最慢的一个返回后统一公布结果
         pendingAIVotes.clear()
         val results = coroutineScope {
             alivePlayers.filter { !it.isHuman }.map { player ->
@@ -766,7 +1071,7 @@ class GameViewModel @Inject constructor(
                     val persona = personas[player.personaId]
                     val target = if (persona != null) {
                         try {
-                            withTimeoutOrNull(10_000) {
+                            withTimeoutOrNull(30_000) {
                                 aiEngine.decideVote(persona, player, engine.state, conversationHistory)
                             } ?: engine.getRandomTarget(player.playerIndex)
                         } catch (_: Exception) {
@@ -784,6 +1089,8 @@ class GameViewModel @Inject constructor(
                 voterIndex = player.playerIndex
                 this.targetIndex = target
             })
+            gameRecorder.recordVote(engine.state.currentRound, player.playerIndex, target,
+                isPoliceVote = false)
             val persona2 = personas[player.personaId]
             val name = persona2?.name ?: "${player.playerIndex}号"
             addSystemMessage("🗳️", "$name 投票 → ${target}号")
@@ -814,12 +1121,15 @@ class GameViewModel @Inject constructor(
                 voterIndex = humanPlayerIndex
                 this.targetIndex = targetIndex
             }
-            gameRecorder.recordVote(engine.state.currentRound, humanPlayerIndex, targetIndex)
+            val isPolice = engine.state.policeChief != null && engine.state.policeChief == humanPlayerIndex
+            gameRecorder.recordVote(engine.state.currentRound, humanPlayerIndex, targetIndex, isPolice)
 
             // 合并：真人投票 + 预收集的 AI 投票
             val allVotes = mutableListOf(vote)
             allVotes.addAll(pendingAIVotes)
             pendingAIVotes.clear()
+            waitingForHuman = false
+            updatePlayingState(needsInput = false)
 
             // 根据当前阶段决定走普通投票还是 PK 投票
             if (engine.state.currentPhase == GameState.Phase.PK_VOTING) {
@@ -828,6 +1138,11 @@ class GameViewModel @Inject constructor(
                 processPKVotes(allVotes, pkCandidates)
             } else {
                 processVotes(allVotes)
+            }
+
+            // 投票处理完后（可能已经 advancePhase），继续游戏
+            if (!waitingForHuman && (!engine.state.isGameOver || engine.state.currentPhase == GameState.Phase.LAST_WORDS)) {
+                resumeGameLoop()
             }
         }
     }
@@ -845,91 +1160,247 @@ class GameViewModel @Inject constructor(
             engine.nextPhase() // -> PK_SPEECH
         } else if (result.topCandidates.isNotEmpty()) {
             val votedOut = result.topCandidates.first()
-            addSystemMessage("💀", "${votedOut.playerIndex}号 ${votedOut.role.displayName} 被投票出局")
+            addSystemMessage("💀", "${votedOut.playerIndex}号 被投票出局")
+
+            // 白痴翻牌免死（engine 已恢复其存活），无后续死亡结算
+            if (votedOut.isAlive) {
+                addSystemMessage("🤡", "白痴亮出身份，免于出局（失去投票权）")
+                engine.state.pkCandidates = null
+                engine.advancePhase()
+                return
+            }
 
             // 检查猎人
             if (votedOut.role == Role.HUNTER && !engine.state.isGameOver) {
                 addSystemMessage("🔫", "猎人可以开枪带走一人")
                 if (votedOut.isHuman) {
-                    waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "选择开枪目标")
+                    pendingVoteOutPlayer = votedOut
+                    promptHunterShoot(votedOut)
                     return
                 }
-                // AI猎人用LLM决策开枪目标
-                val hunterPersona = personas[votedOut.personaId]
-                val shootTarget = if (hunterPersona != null) {
-                    try {
-                        val decision = withTimeoutOrNull(10_000) {
-                            withContext(Dispatchers.IO) {
-                                aiEngine.makeNightDecision("hunter", hunterPersona, votedOut, engine.state, buildSecretInfo(votedOut))
-                            }
-                        }
-                        val t = decision?.targetIndex ?: -1
-                        if (t > 0 && engine.state.alivePlayers.any { it.playerIndex == t }) t
-                        else engine.getRandomTarget(votedOut.playerIndex)
-                    } catch (_: Exception) {
-                        engine.getRandomTarget(votedOut.playerIndex)
-                    }
-                } else {
-                    engine.getRandomTarget(votedOut.playerIndex)
-                }
-                engine.hunterShoot(votedOut.playerIndex, shootTarget)
-                addSystemMessage("🔫", "猎人开枪带走了 ${shootTarget}号")
-            }
-
-            // 检查警徽
-            if (engine.state.policeChief == votedOut.playerIndex && !engine.state.isPoliceBadgeDestroyed) {
-                addSystemMessage("⭐", "警长出局，请处理警徽")
-                val aliveIndices = engine.state.alivePlayers
-                    .filter { it.playerIndex != votedOut.playerIndex }
-                    .map { it.playerIndex }
-                if (votedOut.isHuman) {
-                    // 真人警长：弹出选择 UI（选择转移给谁，或 0=撕毁）
-                    updatePlayingState(needsBadgeSelect = true, badgeTargets = aliveIndices)
+                val shot = handleDeadHunterShoot(votedOut)
+                // 打到狼王/猎人会触发连锁；流被接管时记住本次出局玩家，等真人操作完继续收尾
+                if (handleDeathChain(shot)) {
+                    if (pendingVoteOutPlayer == null) pendingVoteOutPlayer = votedOut
                     return
                 }
-                // AI 警长：用 LLM 决定转移还是撕毁
-                val chiefPersona = personas[votedOut.personaId]
-                if (chiefPersona != null && aliveIndices.isNotEmpty()) {
-                    try {
-                        val badgeDecision = withTimeoutOrNull(10_000) {
-                            withContext(Dispatchers.IO) {
-                                aiEngine.makeNightDecision("police_badge", chiefPersona, votedOut, engine.state, buildSecretInfo(votedOut))
-                            }
-                        }
-                        val transferTo = badgeDecision?.targetIndex ?: -1
-                        if (transferTo > 0 && aliveIndices.contains(transferTo)) {
-                            engine.state.policeChief = transferTo
-                            addSystemMessage("⭐", "警徽转移给 ${transferTo}号")
-                        } else {
-                            engine.state.setPoliceBadgeDestroyed(true)
-                            engine.state.policeChief = null
-                            addSystemMessage("⭐", "警徽被撕毁")
-                        }
-                    } catch (_: Exception) {
-                        // 默认转移给第一个存活玩家
-                        engine.state.policeChief = aliveIndices.first()
-                        addSystemMessage("⭐", "警徽转移给 ${aliveIndices.first()}号")
-                    }
-                } else {
-                    engine.state.setPoliceBadgeDestroyed(true)
-                    engine.state.policeChief = null
-                    addSystemMessage("⭐", "警徽被撕毁")
-                }
             }
 
-            // 检查游戏结束
-            if (engine.state.isGameOver) {
-                handleGameOver()
-                return
-            }
-
-            // 进入下一夜
-            engine.advancePhase()
+            // 狼王带人 / 警徽 / 游戏结束 / 推进阶段
+            if (afterVoteOut(votedOut)) return
         } else {
             // 全部弃权
             addSystemMessage("🤷", "无人被投票出局")
             engine.advancePhase()
+        }
+    }
+
+    // ========== 出局后续处理（猎枪 / 狼王带人 / 警徽） ==========
+
+    /** 提示真人猎人选择开枪目标 */
+    private fun promptHunterShoot(hunter: Player) {
+        val targets = engine.getVotableTargets(hunter.playerIndex)
+        waitingForHuman = true
+        updatePlayingState(
+            needsInput = true,
+            inputPrompt = "作为猎人，选择开枪目标",
+            needsHunterShoot = true,
+            votableTargets = targets.map { it.toPlayerInfo() }
+        )
+    }
+
+    /** AI 猎人死亡后开枪（被刀/被投出/被狼王带走/被射杀，毒杀除外）
+     *  @return 被带走的玩家（没有开枪时返回 null） */
+    private suspend fun handleDeadHunterShoot(hunter: Player): Player? {
+        if (hunter.role != Role.HUNTER || hunter.isAlive) return null
+        if (!engine.canHunterShoot(hunter.playerIndex)) return null
+        val persona = personas[hunter.personaId]
+        val shootTarget = if (persona != null) {
+            try {
+                val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                val decision = withTimeoutOrNull(30_000) {
+                    withContext(Dispatchers.IO) {
+                        aiEngine.makeNightDecision("hunter", persona, hunter, engine.state, buildSecretInfo(hunter), chatContext)
+                    }
+                }
+                val t = decision?.targetIndex ?: -1
+                if (t > 0 && engine.state.alivePlayers.any { it.playerIndex == t }) t
+                else engine.getRandomTarget(hunter.playerIndex)
+            } catch (_: Exception) {
+                engine.getRandomTarget(hunter.playerIndex)
+            }
+        } else {
+            engine.getRandomTarget(hunter.playerIndex)
+        }
+        val name = persona?.name ?: "${hunter.playerIndex}号"
+        if (shootTarget <= 0) {
+            addSystemMessage("🔫", "$name 选择不开枪")
+            return null
+        }
+        engine.hunterShoot(hunter.playerIndex, shootTarget)
+        addSystemMessage("🔫", "$name 开枪带走了 ${shootTarget}号")
+        return engine.state.players.firstOrNull { it.playerIndex == shootTarget }
+    }
+
+    /**
+     * 处理“死亡引发的连锁效果”：狼王带人 / 猎人被射杀后开枪
+     * @return true 表示流程被接管（等待真人输入或游戏已结束）
+     */
+    private suspend fun handleDeathChain(deadPlayer: Player?): Boolean {
+        if (deadPlayer == null || deadPlayer.isAlive) return false
+
+        if (deadPlayer.role == Role.WOLF_KING && engine.canWolfKingTakeSomeone(deadPlayer.playerIndex)) {
+            if (handleWolfKingTake(deadPlayer)) return true
+            if (engine.state.isGameOver) {
+                handleGameOver()
+                return true
+            }
+            return false
+        }
+
+        if (deadPlayer.role == Role.HUNTER && engine.canHunterShoot(deadPlayer.playerIndex)) {
+            addSystemMessage("🔫", "${deadPlayer.playerIndex}号 猎人出局，可以开枪")
+            if (deadPlayer.isHuman) {
+                promptHunterShoot(deadPlayer)
+                return true
+            }
+            val shot = handleDeadHunterShoot(deadPlayer)
+            return handleDeathChain(shot)
+        }
+        return false
+    }
+
+    /**
+     * 狼王死亡后带走一人（被投票出局/被枪杀/自爆，毒杀除外）
+     * @return true 表示已接管流程（等待真人选择），调用方应直接 return
+     */
+    private suspend fun handleWolfKingTake(wolfKing: Player): Boolean {
+        if (!engine.canWolfKingTakeSomeone(wolfKing.playerIndex)) return false
+        addSystemMessage("👑", "狼王 ${wolfKing.playerIndex}号 可以带走一名玩家")
+
+        val candidates = engine.state.alivePlayers.filter { it.playerIndex != wolfKing.playerIndex }
+        if (candidates.isEmpty()) return false
+
+        if (wolfKing.isHuman) {
+            waitingForHuman = true
+            updatePlayingState(
+                needsInput = true,
+                inputPrompt = "作为狼王，选择要带走的玩家",
+                needsWolfKingTake = true,
+                votableTargets = candidates.map { it.toPlayerInfo() }
+            )
+            return true
+        }
+
+        // AI 狼王：LLM 决策带走目标，超时/失败降级为随机
+        val persona = personas[wolfKing.personaId]
+        val target = if (persona != null) {
+            try {
+                val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                val decision = withTimeoutOrNull(30_000) {
+                    withContext(Dispatchers.IO) {
+                        aiEngine.makeNightDecision("wolf", persona, wolfKing, engine.state,
+                            "你是狼王，你已出局。请选择带走一名玩家（target=玩家编号）", chatContext)
+                    }
+                }
+                val t = decision?.targetIndex ?: -1
+                if (t > 0 && candidates.any { it.playerIndex == t }) t
+                else candidates.random().playerIndex
+            } catch (_: Exception) {
+                candidates.random().playerIndex
+            }
+        } else {
+            candidates.random().playerIndex
+        }
+        if (engine.wolfKingTakeSomeone(wolfKing.playerIndex, target)) {
+            addSystemMessage("👑", "狼王带走了 ${target}号")
+            // 被带走的是猎人 / 狼王时可以继续连锁（猎人开枪、狼王带人）
+            val taken = engine.state.players.firstOrNull { it.playerIndex == target }
+            if (taken != null && handleDeathChain(taken)) return true
+        }
+        return false
+    }
+
+    /**
+     * 投票出局的后续处理：狼王带人 → 警徽 → 游戏结束检查 → 推进阶段
+     * @return true 表示流程已接管（等待真人输入或游戏已结束），调用方应直接 return
+     */
+    private suspend fun afterVoteOut(votedOut: Player): Boolean {
+        // 狼王被投票出局可以带走一人
+        if (votedOut.role == Role.WOLF_KING && !engine.state.isGameOver) {
+            if (handleWolfKingTake(votedOut)) {
+                pendingVoteOutPlayer = votedOut
+                return true
+            }
+            if (engine.state.isGameOver) {
+                handleGameOver()
+                return true
+            }
+        }
+
+        // 警长出局，处理警徽
+        if (engine.state.policeChief == votedOut.playerIndex && !engine.state.isPoliceBadgeDestroyed) {
+            addSystemMessage("⭐", "警长出局，请处理警徽")
+            val aliveIndices = engine.state.alivePlayers
+                .filter { it.playerIndex != votedOut.playerIndex }
+                .map { it.playerIndex }
+            if (votedOut.isHuman) {
+                // 真人警长：弹出选择 UI（-1=撕毁警徽）
+                pendingVoteOutPlayer = votedOut
+                waitingForHuman = true
+                updatePlayingState(needsBadgeSelect = true, badgeTargets = aliveIndices + listOf(-1))
+                return true
+            }
+            handleAIBadgeDecision(votedOut, aliveIndices)
+        }
+
+        // 进入投票出局遗言阶段（遗言结束由状态机轮次+1进入下一夜；即使本局已分出胜负也先说完遗言）
+        engine.enterVoteOutLastWords(votedOut.playerIndex)
+        return false
+    }
+
+    /**
+     * 真人完成猎枪/狼王/警徽操作后，继续被暂停的出局后续流程
+     * @return true 表示流程再次被接管（等待真人或游戏结束）
+     */
+    private suspend fun continueAfterPending(): Boolean {
+        val pending = pendingVoteOutPlayer ?: return false
+        pendingVoteOutPlayer = null
+        return afterVoteOut(pending)
+    }
+
+    /** AI 警长死亡后的警徽处理：LLM 决定转移或撕毁，超时/失败默认转移 */
+    private suspend fun handleAIBadgeDecision(chief: Player, aliveIndices: List<Int>) {
+        if (aliveIndices.isEmpty()) {
+            engine.clearPoliceChief()
+            addSystemMessage("⭐", "警徽被撕毁")
+            return
+        }
+        val chiefPersona = personas[chief.personaId]
+        if (chiefPersona != null) {
+            try {
+                val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                val badgeDecision = withTimeoutOrNull(30_000) {
+                    withContext(Dispatchers.IO) {
+                        aiEngine.makeNightDecision("police_badge", chiefPersona, chief, engine.state, buildSecretInfo(chief), chatContext)
+                    }
+                }
+                val transferTo = badgeDecision?.targetIndex ?: -1
+                if (transferTo > 0 && aliveIndices.contains(transferTo)) {
+                    engine.transferPoliceBadge(transferTo)
+                    addSystemMessage("⭐", "警徽转移给 ${transferTo}号")
+                } else {
+                    engine.clearPoliceChief()
+                    addSystemMessage("⭐", "警徽被撕毁")
+                }
+            } catch (_: Exception) {
+                // 默认转移给第一个存活玩家
+                engine.transferPoliceBadge(aliveIndices.first())
+                addSystemMessage("⭐", "警徽转移给 ${aliveIndices.first()}号")
+            }
+        } else {
+            engine.clearPoliceChief()
+            addSystemMessage("⭐", "警徽被撕毁")
         }
     }
 
@@ -950,33 +1421,74 @@ class GameViewModel @Inject constructor(
 
         for (player in pkPlayers) {
             if (!player.isHuman) {
-                val persona = personas[player.personaId]
-                if (persona != null) {
-                    updatePlayingState(isProcessing = true, currentSpeaker = player.playerIndex)
-                    try {
-                        val result = withTimeoutOrNull(15_000) {
-                            withContext(Dispatchers.IO) {
-                                aiEngine.generateSpeech(persona, player, engine.state,
-                                    messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                                    "PK发言，为自己辩护")
-                            }
-                        }
-                        val content = result?.content ?: "我是好人，请不要投我！"
-                        addChatMessage(persona.name, persona.emoji, "【PK】$content")
-                        playTTS(content, persona.voiceId)
-                    } catch (_: Exception) {
-                        addChatMessage(persona.name, persona.emoji, "【PK】我是好人，请不要投我！")
-                    }
-                    updatePlayingState(currentSpeaker = null)
-                }
+                generateAIPKSpeech(player)
             } else {
+                awaitSpeechIdle()
                 waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "PK发言", currentSpeaker = player.playerIndex)
+                startHumanSpeechTimer()
+                updatePlayingState(needsInput = true, inputPrompt = "PK发言", currentSpeaker = player.playerIndex)
                 return
             }
         }
-        // PK 发言完毕，进入 PK 投票
+        // 等 PK 发言全部播完，进入 PK 投票
+        awaitSpeechIdle()
         engine.nextPhase()
+    }
+
+    /** AI 的 PK 发言 */
+    private suspend fun generateAIPKSpeech(player: Player) {
+        val persona = personas[player.personaId] ?: return
+        updatePlayingState(isProcessing = true, currentSpeaker = player.playerIndex)
+        val startMs = System.currentTimeMillis()
+        val historySnapshot = recentConversation(10)
+        try {
+            val result = withTimeoutOrNull(30_000) {
+                withContext(Dispatchers.IO) {
+                    aiEngine.generateSpeech(persona, player, engine.state,
+                        historySnapshot,
+                        "PK发言，为自己辩护")
+                }
+            }
+            val elapsed = System.currentTimeMillis() - startMs
+            val content = result?.content ?: "我是好人，请不要投我！"
+            recordSpeechTime(player.playerIndex, elapsed)
+            gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, content, player.personaId, true)
+            enqueueSpokenMessage(chatSender(player), persona.emoji, content, persona.voiceId, prefix = "【PK】", durationMs = elapsed)
+        } catch (_: Exception) {
+            val elapsed = System.currentTimeMillis() - startMs
+            recordSpeechTime(player.playerIndex, elapsed)
+            enqueueSpokenMessage(chatSender(player), persona.emoji, "我是好人，请不要投我！", persona.voiceId, prefix = "【PK】", durationMs = elapsed)
+        }
+        updatePlayingState(currentSpeaker = null)
+    }
+
+    /** 真人提交 PK 发言，继续剩余 PK 候选人后进入 PK 投票 */
+    fun onHumanPKSpeech(content: String) {
+        viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            val persona = personas[human.personaId]
+            val elapsed = takeHumanSpeechDuration()
+            if (elapsed != null) recordSpeechTime(human.playerIndex, elapsed)
+            addChatMessage(chatSender(human), persona?.emoji ?: "👤", "【PK】$content", isMe = true, durationMs = elapsed)
+            gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, content, human.personaId, false)
+            waitingForHuman = false
+            updatePlayingState(needsInput = false, currentSpeaker = null)
+
+            // 继续真人之后的 PK 候选人发言
+            val pkIndices = engine.state.pkCandidates ?: emptyList()
+            val pkPlayers = engine.state.players.filter { it.playerIndex in pkIndices && it.isAlive }
+            val humanIdx = pkPlayers.indexOfFirst { it.isHuman }
+            val remaining = if (humanIdx >= 0 && humanIdx + 1 < pkPlayers.size)
+                pkPlayers.subList(humanIdx + 1, pkPlayers.size) else emptyList()
+            for (player in remaining) {
+                if (!player.isHuman) generateAIPKSpeech(player)
+            }
+
+            // 等剩余 PK 发言播完，进入 PK 投票
+            awaitSpeechIdle()
+            engine.nextPhase()
+            resumeGameLoop()
+        }
     }
 
     private suspend fun handlePKVoting() {
@@ -1008,7 +1520,7 @@ class GameViewModel @Inject constructor(
                     val persona = personas[voter.personaId]
                     val target = if (persona != null) {
                         try {
-                            withTimeoutOrNull(10_000) {
+                            withTimeoutOrNull(30_000) {
                                 aiEngine.decideVote(persona, voter, engine.state, conversationHistory)
                             } ?: pkPlayers.random().playerIndex
                         } catch (_: Exception) {
@@ -1026,6 +1538,7 @@ class GameViewModel @Inject constructor(
                 voterIndex = voter.playerIndex
                 this.targetIndex = target
             })
+            gameRecorder.recordVote(engine.state.currentRound, voter.playerIndex, target, isPoliceVote = false)
         }
 
         // 真人投票
@@ -1052,44 +1565,33 @@ class GameViewModel @Inject constructor(
             engine.advancePhase()
         } else if (result.topCandidates.isNotEmpty()) {
             val votedOut = result.topCandidates.first()
-            addSystemMessage("💀", "${votedOut.playerIndex}号 ${votedOut.role.displayName} 被PK投票出局")
+            addSystemMessage("💀", "${votedOut.playerIndex}号 被PK投票出局")
             engine.state.pkCandidates = null
+
+            // 白痴翻牌免死，无后续死亡结算
+            if (votedOut.isAlive) {
+                addSystemMessage("🤡", "白痴亮出身份，免于出局（失去投票权）")
+                engine.advancePhase()
+                return
+            }
 
             // 检查猎人
             if (votedOut.role == Role.HUNTER && !engine.state.isGameOver) {
                 addSystemMessage("🔫", "猎人可以开枪带走一人")
                 if (votedOut.isHuman) {
-                    waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "选择开枪目标")
+                    pendingVoteOutPlayer = votedOut
+                    promptHunterShoot(votedOut)
                     return
                 }
-                // AI猎人用LLM决策开枪目标
-                val hunterPersona = personas[votedOut.personaId]
-                val target = if (hunterPersona != null) {
-                    try {
-                        val decision = withTimeoutOrNull(10_000) {
-                            withContext(Dispatchers.IO) {
-                                aiEngine.makeNightDecision("hunter", hunterPersona, votedOut, engine.state, buildSecretInfo(votedOut))
-                            }
-                        }
-                        val t = decision?.targetIndex ?: -1
-                        if (t > 0 && engine.state.alivePlayers.any { it.playerIndex == t }) t
-                        else engine.getRandomTarget(votedOut.playerIndex)
-                    } catch (_: Exception) {
-                        engine.getRandomTarget(votedOut.playerIndex)
-                    }
-                } else {
-                    engine.getRandomTarget(votedOut.playerIndex)
+                val shot = handleDeadHunterShoot(votedOut)
+                if (handleDeathChain(shot)) {
+                    if (pendingVoteOutPlayer == null) pendingVoteOutPlayer = votedOut
+                    return
                 }
-                engine.hunterShoot(votedOut.playerIndex, target)
             }
 
-            if (engine.state.isGameOver) {
-                handleGameOver()
-                return
-            }
-
-            engine.advancePhase()
+            // 狼王带人 / 警徽 / 游戏结束 / 推进阶段
+            if (afterVoteOut(votedOut)) return
         } else {
             addSystemMessage("🤷", "PK投票无人出局")
             engine.state.pkCandidates = null
@@ -1100,42 +1602,66 @@ class GameViewModel @Inject constructor(
     // ========== 游戏结束 ==========
 
     private suspend fun handleGameOver() {
+        if (gameOverHandled) return
+        gameOverHandled = true
         val state = engine.state
         val winnerText = if (state.winner == "wolf") "🐺 狼人胜利！" else "😇 好人胜利！"
         addSystemMessage("🏆", winnerText)
 
+        bgmPlayer.stop()
+        resetSpeechPipeline()
+
         // 停止录制
         gameRecorder.stopRecording()
+        val durationMs = (System.currentTimeMillis() - state.startedAt).coerceAtLeast(0L)
 
-        // 更新 Room 对局记录
+        // 更新 Room 对局记录（全部放到 IO 线程：主线程访问 Room 会直接抛 IllegalStateException 崩溃）
         val human = state.players.firstOrNull { it.isHuman }
-        if (human != null) {
-            try {
+        try {
+            withContext(Dispatchers.IO) {
+                // 先把本局那条 status='playing' 的记录收尾（真人局/观战局都存在），找不到再新建
                 val playingGames = gameDao.getPlayingGames()
                 if (playingGames.isNotEmpty()) {
                     val game = playingGames.first()
                     game.status = "finished"
                     game.winnerCamp = state.winner ?: "good"
                     game.roundsPlayed = state.currentRound
+                    game.durationMs = durationMs
                     game.finishedAt = System.currentTimeMillis()
                     gameDao.updateGame(game)
+                } else if (human != null) {
+                    gameRepository.saveGameResult(
+                        boardSize = currentBoardSize,
+                        humanPlayer = human,
+                        winner = state.winner ?: "good",
+                        rounds = state.currentRound
+                    )
+                } else {
+                    // 观战模式（无真人）：单独落一条 spectator 记录
+                    gameRepository.saveSpectatorResult(
+                        boardSize = currentBoardSize,
+                        winner = state.winner ?: "good",
+                        rounds = state.currentRound
+                    )
                 }
-            } catch (_: Exception) {
-                gameRepository.saveGameResult(
-                    boardSize = currentBoardSize,
-                    humanPlayer = human,
-                    winner = state.winner ?: "good",
-                    rounds = state.currentRound
-                )
             }
+        } catch (e: Exception) {
+            Log.e("GameVM", "保存对局结果失败: ${e.message}", e)
         }
 
         _uiState.value = GameUiState.GameOver(
             winner = winnerText,
             players = state.players.map { it.toPlayerInfo() },
             messages = messages.toList(),
-            humanRole = human?.role
+            humanRole = human?.role,
+            rounds = state.currentRound,
+            durationMs = durationMs
         )
+
+        // 只有真人局结束时才清除存档；观战局不能把真人的进行中存档清掉
+        if (human != null) {
+            deleteSave()
+        }
     }
 
     // ========== 真人行动 ==========
@@ -1149,6 +1675,7 @@ class GameViewModel @Inject constructor(
             gameRecorder.recordNightAction(engine.state.currentRound, "wolf", humanPlayerIndex, targetIndex, "kill", null)
             waitingForHuman = false
             updatePlayingState(needsInput = false)
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1162,6 +1689,7 @@ class GameViewModel @Inject constructor(
             gameRecorder.recordNightAction(engine.state.currentRound, "guard", humanPlayerIndex, targetIndex, "protect", null)
             waitingForHuman = false
             updatePlayingState(needsInput = false)
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1176,6 +1704,7 @@ class GameViewModel @Inject constructor(
             gameRecorder.recordNightAction(engine.state.currentRound, "seer", humanPlayerIndex, targetIndex, "check", result)
             waitingForHuman = false
             updatePlayingState(needsInput = false)
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1193,6 +1722,7 @@ class GameViewModel @Inject constructor(
             }
             waitingForHuman = false
             updatePlayingState(needsInput = false)
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1210,6 +1740,7 @@ class GameViewModel @Inject constructor(
             }
             waitingForHuman = false
             updatePlayingState(needsInput = false)
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1221,6 +1752,7 @@ class GameViewModel @Inject constructor(
             addSystemMessage("⏭️", "女巫跳过")
             waitingForHuman = false
             updatePlayingState(needsInput = false)
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1229,25 +1761,26 @@ class GameViewModel @Inject constructor(
         viewModelScope.launch {
             val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
             val persona = personas[human.personaId]
-            val name = persona?.name ?: "你"
             val emoji = persona?.emoji ?: "👤"
-            addChatMessage(name, emoji, content, isMe = true)
+            val elapsed = takeHumanSpeechDuration()
+            if (elapsed != null) recordSpeechTime(human.playerIndex, elapsed)
+            addChatMessage(chatSender(human), emoji, content, isMe = true, durationMs = elapsed)
             gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, content, human.personaId, false)
             waitingForHuman = false
             updatePlayingState(needsInput = false)
 
-            // 真人发言完，继续让剩余 AI 发言（从真人之后的位置继续）
-            val alivePlayers = engine.state.alivePlayers
-            val humanIdx = alivePlayers.indexOfFirst { it.isHuman }
-            val remaining = if (humanIdx >= 0) alivePlayers.subList(humanIdx + 1, alivePlayers.size) else emptyList()
+            // 真人发言完，继续让剩余 AI 发言（按当前白天保存的顺序）
+            val humanIdx = currentDaySpeechOrder.indexOfFirst { it.isHuman }
+            val remaining = if (humanIdx >= 0 && humanIdx + 1 < currentDaySpeechOrder.size)
+                currentDaySpeechOrder.subList(humanIdx + 1, currentDaySpeechOrder.size) else emptyList()
 
             for (player in remaining) {
                 generateAISpeech(player)
             }
 
-            // 所有发言完毕，进入投票
-            waitingForHuman = false
-            updatePlayingState(needsInput = false)
+            // 等剩余 AI 发言全部说完，再推进到投票阶段（不推进会导致 handleDaySpeech 重复执行）
+            awaitSpeechIdle()
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1270,18 +1803,23 @@ class GameViewModel @Inject constructor(
             } else alivePlayers
             speechOrderStartIndex = null // 用完重置
 
+            currentDaySpeechOrder = orderedPlayers.toList()
+
             addSystemMessage("☀️", "白天讨论时间，请依次发言")
             // 按顺序发言
             for (player in orderedPlayers) {
                 if (player.isHuman) {
+                    awaitSpeechIdle()
                     waitingForHuman = true
-            updatePlayingState(needsInput = true, inputPrompt = "轮到你发言了", currentSpeaker = player.playerIndex)
+                    startHumanSpeechTimer()
+                    updatePlayingState(needsInput = true, inputPrompt = "轮到你发言了", currentSpeaker = player.playerIndex)
                     return@launch
                 }
                 generateAISpeech(player)
             }
-            waitingForHuman = false
-            updatePlayingState(needsInput = false)
+            // 等剩余发言说完，推进到投票阶段
+            awaitSpeechIdle()
+            engine.advancePhase()
             resumeGameLoop()
         }
     }
@@ -1298,12 +1836,18 @@ class GameViewModel @Inject constructor(
                 val persona = personas[human.personaId]
                 val name = persona?.name ?: "你"
                 gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, "自爆", human.personaId, false)
-                waitingForHuman = false
-            updatePlayingState(needsInput = false)
 
                 if (engine.state.isGameOver) {
                     handleGameOver()
                     return@launch
+                }
+
+                // 推进到黑夜（消费自爆标记；不推进会导致白天阶段重复执行）
+                engine.advancePhase()
+
+                // 狼王自爆可以带走一名玩家
+                if (human.role == Role.WOLF_KING && engine.canWolfKingTakeSomeone(human.playerIndex)) {
+                    if (handleWolfKingTake(human)) return@launch
                 }
 
                 waitingForHuman = false
@@ -1315,33 +1859,77 @@ class GameViewModel @Inject constructor(
 
     fun onHumanHunterShoot(targetIndex: Int) {
         viewModelScope.launch {
-            engine.hunterShoot(humanPlayerIndex, targetIndex)
-            addSystemMessage("🔫", "你开枪带走了 ${targetIndex}号")
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            var shot: Player? = null
+            if (targetIndex > 0) {
+                engine.hunterShoot(human.playerIndex, targetIndex)
+                addSystemMessage("🔫", "你开枪带走了 ${targetIndex}号")
+                shot = engine.state.players.firstOrNull { it.playerIndex == targetIndex }
+            } else {
+                addSystemMessage("🔫", "你选择不开枪")
+            }
+
+            waitingForHuman = false
+            updatePlayingState(needsInput = false, needsHunterShoot = false)
+
+            // 打到狼王/猎人会触发连锁（狼王带人 / 猎人再开枪）
+            if (handleDeathChain(shot)) return@launch
 
             if (engine.state.isGameOver) {
                 handleGameOver()
                 return@launch
             }
 
+            // 若是被投票出局的猎人，继续处理警徽/游戏结束/推进阶段
+            if (continueAfterPending()) return@launch
+            resumeGameLoop()
+        }
+    }
+
+    /** 真人狼王选择带走的玩家（targetIndex <= 0 表示放弃带人） */
+    fun onHumanWolfKingTake(targetIndex: Int) {
+        viewModelScope.launch {
+            val human = engine.state.players.firstOrNull { it.isHuman } ?: return@launch
+            if (targetIndex > 0) {
+                val ok = engine.wolfKingTakeSomeone(human.playerIndex, targetIndex)
+                if (ok) {
+                    addSystemMessage("👑", "狼王带走了 ${targetIndex}号")
+                    // 被带走的是猎人/狼王：继续连锁（真人猎人转为开枪选择，AI 猎人直接开枪）
+                    val taken = engine.state.players.firstOrNull { it.playerIndex == targetIndex }
+                    if (taken != null && handleDeathChain(taken)) return@launch
+                }
+            } else {
+                addSystemMessage("👑", "狼王选择不带走任何人")
+                // 放弃带人机会后必须标记已用，否则后续续流会再次触发选择
+                human.setWolfKingTookSomeone(true)
+            }
+
             waitingForHuman = false
-            updatePlayingState(needsInput = false)
+            updatePlayingState(needsInput = false, needsWolfKingTake = false)
+
+            if (engine.state.isGameOver) {
+                handleGameOver()
+                return@launch
+            }
+
+            if (continueAfterPending()) return@launch
             resumeGameLoop()
         }
     }
 
     /**
-     * 真人警长处理警徽：转移给 targetIndex，传 0 表示撕毁警徽
+     * 真人警长处理警徽：转移给 targetIndex，传 0 或 -1 表示撕毁警徽
      */
     fun onHumanPoliceBadge(targetIndex: Int) {
         viewModelScope.launch {
             waitingForHuman = false
             updatePlayingState(needsInput = false, needsBadgeSelect = false)
             if (targetIndex <= 0) {
-                engine.state.setPoliceBadgeDestroyed(true)
-                engine.state.policeChief = null
+                engine.clearPoliceChief()
                 addSystemMessage("⭐", "警徽被撕毁")
             } else {
-                engine.state.policeChief = targetIndex
+                // 转移警徽（同时同步 Player 的 isPolice/hasPoliceBadge 状态）
+                engine.transferPoliceBadge(targetIndex)
                 addSystemMessage("⭐", "警徽转移给 ${targetIndex}号")
             }
 
@@ -1350,28 +1938,61 @@ class GameViewModel @Inject constructor(
                 return@launch
             }
 
-            waitingForHuman = false
-            updatePlayingState(needsInput = false)
+            // 警长是被投票出局的，继续完成出局后续流程（游戏结束检查/推进阶段）
+            if (continueAfterPending()) return@launch
             resumeGameLoop()
         }
     }
 
     // ========== 存档/读档 ==========
 
-    fun saveGame(): Boolean {
+    /** 是否有可继续的存档（异步读取，供 UI 收集） */
+    private val _hasSave = MutableStateFlow(false)
+    val hasSave: StateFlow<Boolean> = _hasSave.asStateFlow()
+
+    init {
+        refreshHasSave()
+    }
+
+    fun refreshHasSave() {
+        viewModelScope.launch {
+            _hasSave.value = gameSaveManager.hasSave()
+        }
+    }
+
+    /** 自动存档：Room 不允许主线程访问，GameSaveManager 内部已切 IO */
+    private suspend fun autoSave() {
+        // 观战模式不写存档：避免覆盖真人的进行中存档，也避免结束后首页出现"继续游戏"回到结算界面
+        if (isSpectatorGame) return
+        try {
+            gameSaveManager.saveGame(engine, currentBoardSize, personas)
+        } catch (_: Exception) {
+            // 存档失败不影响游戏进行
+        }
+    }
+
+    suspend fun saveGame(): Boolean {
         return gameSaveManager.saveGame(engine, currentBoardSize, personas)
     }
 
-    fun hasSave(): Boolean = gameSaveManager.hasSave()
-
-    fun deleteSave() = gameSaveManager.deleteSave()
+    fun deleteSave() {
+        viewModelScope.launch {
+            gameSaveManager.deleteSave()
+            _hasSave.value = false
+        }
+    }
 
     // ========== 辅助方法 ==========
 
     /** 主循环：处理阶段直到需要真人输入或游戏结束 */
     private suspend fun gameLoop() {
-        while (!engine.state.isGameOver) {
+        while (true) {
+            // 已分出胜负时，遗言阶段仍需说完再结算
+            val playingLastWords = engine.state.currentPhase == GameState.Phase.LAST_WORDS
+            if (engine.state.isGameOver && !playingLastWords) break
             processPhase()
+            // 每个阶段处理完自动存档（IO 线程，失败不影响游戏）
+            autoSave()
             if (waitingForHuman) return
         }
         handleGameOver()
@@ -1387,9 +2008,186 @@ class GameViewModel @Inject constructor(
         updatePlayingState()
     }
 
-    private fun addChatMessage(sender: String, emoji: String, content: String, isMe: Boolean = false) {
-        messages.add(ChatMessage(sender, emoji, content, isMe = isMe))
+    private fun addSystemMessageIf(condition: Boolean, emoji: String, content: String) {
+        if (condition) addSystemMessage(emoji, content)
+    }
+
+    private fun addChatMessage(sender: String, emoji: String, content: String, isMe: Boolean = false, durationMs: Long? = null) {
+        messages.add(ChatMessage(sender, emoji, content, isMe = isMe, durationMs = durationMs))
         updatePlayingState()
+    }
+
+    /** 带玩家编号的消息发送者，例如 "3号 小狐狸" / "2号 你" */
+    private fun chatSender(player: Player): String {
+        val name = personas[player.personaId]?.name ?: if (player.isHuman) "你" else ""
+        return if (name.isNotEmpty()) "${player.playerIndex}号 $name" else "${player.playerIndex}号"
+    }
+
+    private fun recordSpeechTime(playerIndex: Int, ms: Long) {
+        playerSpeechMs[playerIndex] = (playerSpeechMs[playerIndex] ?: 0L) + ms.coerceAtLeast(0L)
+    }
+
+    /** 真人开始发言计时 */
+    private fun startHumanSpeechTimer() {
+        humanSpeechStartMs = System.currentTimeMillis()
+    }
+
+    /** 取出真人本次发言用时（毫秒）并重置计时 */
+    private fun takeHumanSpeechDuration(): Long? {
+        if (humanSpeechStartMs <= 0L) return null
+        val d = (System.currentTimeMillis() - humanSpeechStartMs).coerceAtLeast(0L)
+        humanSpeechStartMs = 0L
+        return d
+    }
+
+    private fun isNightPhase(phase: GameState.Phase): Boolean {
+        return phase == GameState.Phase.GUARD_NIGHT || phase == GameState.Phase.WOLF_NIGHT ||
+                phase == GameState.Phase.SEER_NIGHT || phase == GameState.Phase.WITCH_NIGHT
+    }
+
+    /**
+     * 当前观看者是否能知道某个角色的夜间信息：
+     * - 真人局：仅当真人本身是该角色且存活
+     * - 观战局：上帝视角看全部；狼人/预言家/女巫视角看对应角色；平民视角什么都看不到
+     */
+    private fun viewerSeesRole(role: Role): Boolean {
+        val human = engine.state.players.firstOrNull { it.isHuman }
+        if (human != null) {
+            if (!human.isAlive) return false
+            return when (role) {
+                Role.WEREWOLF, Role.WOLF_KING -> human.role == Role.WEREWOLF || human.role == Role.WOLF_KING
+                else -> human.role == role
+            }
+        }
+        return when (spectatorPerspective) {
+            "god" -> true
+            "wolf" -> role == Role.WEREWOLF || role == Role.WOLF_KING
+            "seer" -> role == Role.SEER
+            "witch" -> role == Role.WITCH
+            else -> false // civilian 平民视角
+        }
+    }
+
+    // ========== 音量调节 ==========
+
+    fun setBgmVolume(v: Float) {
+        bgmVolume = v.coerceIn(0f, 1f)
+        AudioPrefs.setBgmVolume(context, bgmVolume)
+        bgmPlayer.setVolume(bgmVolume)
+        updateVolumesState()
+    }
+
+    fun setVoiceVolume(v: Float) {
+        voiceVolume = v.coerceIn(0f, 1f)
+        AudioPrefs.setVoiceVolume(context, voiceVolume)
+        ttsPlayer.setVolume(voiceVolume)
+        updateVolumesState()
+    }
+
+    private fun updateVolumesState() {
+        val cur = _uiState.value
+        if (cur is GameUiState.Playing) {
+            _uiState.value = cur.copy(bgmVolume = bgmVolume, voiceVolume = voiceVolume)
+        }
+    }
+
+    // ========== 发言流水线（文字与语音同步） ==========
+
+    /**
+     * 把一条 AI 发言交给串行展示队列：
+     * 轮到他时显示文字 → 播放语音（完整播完/被跳过后）→ 下一位
+     */
+    private fun enqueueSpokenMessage(
+        sender: String,
+        emoji: String,
+        content: String,
+        voiceId: String?,
+        prefix: String = "",
+        durationMs: Long? = null
+    ) {
+        val id = speechLineId.incrementAndGet()
+        synchronized(pendingSpeechLines) {
+            pendingSpeechLines[id] = "$emoji$sender: $prefix$content"
+        }
+        pendingSpeechCount.incrementAndGet()
+        // 提前合成语音（最多并行 2 条），轮到播放时不用再等合成
+        if (!voiceId.isNullOrEmpty()) {
+            ttsPlayer.prefetch(content, voiceId)
+        }
+        ensureSpeechWorker()
+        speechChannel.trySend(SpokenMessage(id, sender, emoji, content, prefix, voiceId, durationMs))
+    }
+
+    private fun ensureSpeechWorker() {
+        if (speechWorkerJob?.isActive == true) return
+        speechWorkerJob = viewModelScope.launch(Dispatchers.IO) {
+            for (msg in speechChannel) {
+                try {
+                    // 文字在轮到该玩家发言时显示，与语音同步
+                    withContext(Dispatchers.Main.immediate) {
+                        addChatMessage(msg.sender, msg.emoji, msg.prefix + msg.content, durationMs = msg.durationMs)
+                        synchronized(pendingSpeechLines) { pendingSpeechLines.remove(msg.id) }
+                    }
+                    if (!msg.voiceId.isNullOrEmpty()) {
+                        setTtsPlaying(true)
+                        ttsPlayer.speakSuspend(msg.content, msg.voiceId)
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    setTtsPlaying(false)
+                    pendingSpeechCount.decrementAndGet()
+                }
+            }
+        }
+    }
+
+    /** 等待所有已入队的发言都显示完、语音都播完（或被跳过） */
+    private suspend fun awaitSpeechIdle() {
+        while (pendingSpeechCount.get() > 0) {
+            delay(40)
+        }
+    }
+
+    private fun setTtsPlaying(playing: Boolean) {
+        isTtsPlayingFlag = playing
+        _uiState.update { cur ->
+            if (cur is GameUiState.Playing) cur.copy(isTtsPlaying = playing) else cur
+        }
+    }
+
+    /** 丢弃尚未展示的发言队列（新开一局 / 读档 / 结束时） */
+    private fun resetSpeechPipeline() {
+        speechWorkerJob?.cancel()
+        speechWorkerJob = null
+        while (speechChannel.tryReceive().isSuccess) { /* 清空 */ }
+        synchronized(pendingSpeechLines) { pendingSpeechLines.clear() }
+        pendingSpeechCount.set(0)
+        setTtsPlaying(false)
+        ttsPlayer.stopAll()
+    }
+
+    /** 提供给 AI 的最近发言上下文：已显示的发言 + 已生成但还没轮到播放的发言 */
+    private fun recentConversation(limit: Int = 15): String {
+        val fromMessages = messages.takeLast(limit).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+        val pending = synchronized(pendingSpeechLines) { pendingSpeechLines.values.toList() }
+        if (pending.isEmpty()) return fromMessages
+        return (if (fromMessages.isBlank()) "" else "$fromMessages\n") + pending.joinToString("\n")
+    }
+
+    // ========== 观战：跳过语音 / 倍速 ==========
+
+    /** 跳过当前正在播放的玩家语音（文字已显示，直接进下一位） */
+    fun skipCurrentSpeech() {
+        ttsPlayer.skipCurrent()
+    }
+
+    /** 设置对局倍速：只影响语音播放速度与流程节奏，不影响 AI 响应速度 */
+    fun setPlaybackSpeed(speed: Float) {
+        playbackSpeed = speed.coerceIn(1f, 4f)
+        ttsPlayer.setPlaybackSpeed(playbackSpeed)
+        _uiState.update { cur ->
+            if (cur is GameUiState.Playing) cur.copy(playbackSpeed = playbackSpeed) else cur
+        }
     }
 
     /** 添加狼人私聊消息 */
@@ -1408,7 +2206,9 @@ class GameViewModel @Inject constructor(
         seerResult: String? = null,
         currentSpeaker: Int? = null,
         needsBadgeSelect: Boolean = false,
-        badgeTargets: List<Int> = emptyList()
+        badgeTargets: List<Int> = emptyList(),
+        needsHunterShoot: Boolean = false,
+        needsWolfKingTake: Boolean = false
     ) {
         val state = engine.state ?: return
         val human = state.players.firstOrNull { it.isHuman }
@@ -1423,7 +2223,7 @@ class GameViewModel @Inject constructor(
             winner = state.winner,
             nightTarget = nightTarget,
             seerResult = seerResult,
-            needsInput = needsInput || needsSpeechOrderSelect || needsBadgeSelect,
+            needsInput = needsInput || needsSpeechOrderSelect || needsBadgeSelect || needsHunterShoot || needsWolfKingTake,
             inputPrompt = if (needsSpeechOrderSelect) "作为警长，选择从谁开始发言"
                 else if (needsBadgeSelect) "作为警长，请选择警徽处理"
                 else inputPrompt,
@@ -1433,7 +2233,17 @@ class GameViewModel @Inject constructor(
             currentSpeaker = currentSpeaker,
             needsSpeechOrderSelect = needsSpeechOrderSelect,
             needsBadgeSelect = needsBadgeSelect,
-            badgeTargets = badgeTargets
+            badgeTargets = badgeTargets,
+            needsHunterShoot = needsHunterShoot,
+            needsWolfKingTake = needsWolfKingTake,
+            needsElectionVote = this.needsElectionVote,
+            startedAt = state.startedAt,
+            bgmVolume = bgmVolume,
+            voiceVolume = voiceVolume,
+            spectatorPerspective = spectatorPerspective,
+            isSpectator = isSpectatorGame,
+            isTtsPlaying = isTtsPlayingFlag,
+            playbackSpeed = playbackSpeed
         )
     }
 
@@ -1443,19 +2253,26 @@ class GameViewModel @Inject constructor(
     private suspend fun generateAISpeech(player: Player) {
         val persona = personas[player.personaId] ?: return
         updatePlayingState(isProcessing = true, currentSpeaker = player.playerIndex)
+        val startMs = System.currentTimeMillis()
+        // 在主线程先生成上下文快照，避免 IO 线程读取 messages 时被语音播放线程并发修改
+        val historySnapshot = recentConversation(15)
+        val secretSnapshot = buildSecretInfo(player)
         try {
-            val result = withTimeoutOrNull(15_000) {
+            val result = withTimeoutOrNull(30_000) {
                 withContext(Dispatchers.IO) {
                     aiEngine.generateSpeech(persona, player, engine.state,
-                        messages.takeLast(15).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" },
-                        buildSecretInfo(player))
+                        historySnapshot, secretSnapshot)
                 }
             }
-            val content = result?.content ?: "过。"
-            addChatMessage(persona.name, persona.emoji, content)
-            playTTS(content, persona.voiceId)
+            val elapsed = System.currentTimeMillis() - startMs
+            val content = result?.content ?: "……我暂时没什么要补充的，先过。"
+            recordSpeechTime(player.playerIndex, elapsed)
+            gameRecorder.recordSpeech(engine.state.currentRound, player.playerIndex, content, player.personaId, true)
+            enqueueSpokenMessage(chatSender(player), persona.emoji, content, persona.voiceId, durationMs = elapsed)
         } catch (_: Exception) {
-            addChatMessage(persona.name, persona.emoji, "过。")
+            val elapsed = System.currentTimeMillis() - startMs
+            recordSpeechTime(player.playerIndex, elapsed)
+            enqueueSpokenMessage(chatSender(player), persona.emoji, "……我暂时没什么要补充的，先过。", persona.voiceId, durationMs = elapsed)
         }
         updatePlayingState(currentSpeaker = null)
     }
@@ -1473,7 +2290,7 @@ class GameViewModel @Inject constructor(
         sb.append("你的身份：${player.role.displayName}（${player.role.description}）")
 
         // 狼人：显示队友
-        if (player.role == Role.WEREWOLF) {
+        if (player.role == Role.WEREWOLF || player.role == Role.WOLF_KING) {
             val wolves = state.aliveWolves
                 .filter { it.playerIndex != player.playerIndex }
             if (wolves.isNotEmpty()) {
@@ -1492,12 +2309,11 @@ class GameViewModel @Inject constructor(
             recentDeaths.forEach { sb.append("\n  ${it.content}") }
         }
 
-        // 预言家：显示历史查验结果
-        if (player.role == Role.SEER) {
-            val checkResults = messages.filter { it.isSystem && it.emoji == "🔍" }
-            if (checkResults.isNotEmpty()) {
-                sb.append("\n你的查验记录：")
-                checkResults.forEach { sb.append("\n  ${it.content}") }
+        // 预言家：显示历史查验结果（从引擎状态读取，读档后仍然可用）
+        if (player.role == Role.SEER && state.seerChecks.isNotEmpty()) {
+            sb.append("\n你的查验记录：")
+            state.seerChecks.forEach {
+                sb.append("\n  第${it.round}夜 ${it.targetIndex}号=${if (it.camp == "wolf") "狼人" else "好人"}")
             }
         }
 
@@ -1545,7 +2361,14 @@ class GameViewModel @Inject constructor(
             role = role,
             isAlive = isAlive,
             isHuman = isHuman,
-            diedReason = diedReason
+            diedReason = diedReason,
+            speechMs = playerSpeechMs[playerIndex] ?: 0L
         )
+    }
+
+    override fun onCleared() {
+        bgmPlayer.stop()
+        resetSpeechPipeline()
+        super.onCleared()
     }
 }

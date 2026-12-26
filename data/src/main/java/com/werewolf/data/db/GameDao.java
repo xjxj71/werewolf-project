@@ -12,6 +12,12 @@ public interface GameDao {
     @Query("SELECT * FROM game_session WHERE id = :id") GameSessionEntity getGame(long id);
     @Query("SELECT * FROM game_session WHERE status = 'playing' ORDER BY createdAt DESC")
     List<GameSessionEntity> getPlayingGames();
+    // 开新局时把上次没走完的“进行中”记录标成 abandoned，避免结算时被误认成本局
+    @Query("UPDATE game_session SET status = 'abandoned' WHERE status = 'playing'")
+    void abandonPlayingGames();
+    // 清理旧版本观战模式重复结算产生的空记录（没有任何玩家数据的 finished 记录）
+    @Query("DELETE FROM game_session WHERE status = 'finished' AND id NOT IN (SELECT DISTINCT gameId FROM game_player)")
+    void deleteEmptyFinishedGames();
     @Query("SELECT * FROM game_session WHERE status = 'finished' ORDER BY finishedAt DESC LIMIT :limit")
     List<GameSessionEntity> getFinishedGames(int limit);
 
@@ -22,7 +28,8 @@ public interface GameDao {
     int getTotalFinishedGames();
     @Query("SELECT COUNT(*) FROM game_session WHERE status = 'finished' AND winnerCamp = :camp")
     int getWinCountByCamp(String camp);
-    @Query("SELECT humanRole, COUNT(*) as total, SUM(CASE WHEN winnerCamp = humanRole THEN 1 ELSE 0 END) as wins FROM game_session WHERE status = 'finished' GROUP BY humanRole")
+    // 胜场需要按“身份所属阵营 vs 获胜阵营”判定（winnerCamp 存的是 good/wolf，humanRole 存的是角色名，直接相等永远为 0）
+    @Query("SELECT humanRole, COUNT(*) as total, SUM(CASE WHEN humanRole != 'SPECTATOR' AND ((winnerCamp = 'good' AND humanRole IN ('SEER','WITCH','HUNTER','GUARD','IDIOT','VILLAGER')) OR (winnerCamp = 'wolf' AND humanRole IN ('WEREWOLF','WOLF_KING'))) THEN 1 ELSE 0 END) as wins FROM game_session WHERE status = 'finished' GROUP BY humanRole")
     List<RoleStats> getStatsByRole();
 
     // 按模式筛选
@@ -32,7 +39,7 @@ public interface GameDao {
     int getTotalByMode(String mode);
     @Query("SELECT COUNT(*) FROM game_session WHERE status = 'finished' AND winnerCamp = :camp AND (gameMode = :mode OR (gameMode IS NULL AND :mode = 'human'))")
     int getWinCountByCampAndMode(String camp, String mode);
-    @Query("SELECT humanRole, COUNT(*) as total, SUM(CASE WHEN winnerCamp = humanRole THEN 1 ELSE 0 END) as wins FROM game_session WHERE status = 'finished' AND (gameMode = :mode OR (gameMode IS NULL AND :mode = 'human')) GROUP BY humanRole")
+    @Query("SELECT humanRole, COUNT(*) as total, SUM(CASE WHEN humanRole != 'SPECTATOR' AND ((winnerCamp = 'good' AND humanRole IN ('SEER','WITCH','HUNTER','GUARD','IDIOT','VILLAGER')) OR (winnerCamp = 'wolf' AND humanRole IN ('WEREWOLF','WOLF_KING'))) THEN 1 ELSE 0 END) as wins FROM game_session WHERE status = 'finished' AND (gameMode = :mode OR (gameMode IS NULL AND :mode = 'human')) GROUP BY humanRole")
     List<RoleStats> getStatsByRoleAndMode(String mode);
 
     // ========== GamePlayer ==========

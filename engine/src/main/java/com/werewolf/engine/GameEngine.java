@@ -42,7 +42,8 @@ public class GameEngine {
         this.state = new GameState();
         state.setBoardConfig(boardConfig);
         state.setCurrentRound(1);
-        state.setCurrentPhase(GameState.Phase.WOLF_NIGHT);
+        // 首夜从 GUARD_NIGHT 起；无守卫的板型由下方 shouldSkipCurrentPhase 跳到 WOLF_NIGHT
+        state.setCurrentPhase(GameState.Phase.GUARD_NIGHT);
         state.setStartedAt(System.currentTimeMillis());
 
         // 12人局首夜女巫不可自救
@@ -54,6 +55,10 @@ public class GameEngine {
         List<Role> roles;
         if (humanRole != null) {
             roles = roleAllocator.allocateWithFixedRole(boardConfig, humanRole);
+            // 如果真人不在1号位，交换角色使其在真人指定座位上
+            if (humanPlayerIndex > 1) {
+                Collections.swap(roles, 0, humanPlayerIndex - 1);
+            }
         } else {
             roles = roleAllocator.allocate(boardConfig);
         }
@@ -67,9 +72,9 @@ public class GameEngine {
         }
         state.setPlayers(players);
 
-        // 初始化状态机，停在 WOLF_NIGHT（不做 skipAndAdvance，那是阶段结束后的推进逻辑）
+        // 初始化状态机，停在首夜起始阶段（不做 skipAndAdvance，那是阶段结束后的推进逻辑）
         this.stateMachine = new GameStateMachine(state);
-        // 6人局无守卫时跳过GUARD_NIGHT，否则从GUARD_NIGHT开始
+        // 无守卫的板型（6/9/10人局、12人局不选守卫）跳过 GUARD_NIGHT，从 WOLF_NIGHT 开始
         if (stateMachine.shouldSkipCurrentPhase()) {
             stateMachine.nextPhase();
         }
@@ -244,7 +249,7 @@ public class GameEngine {
             }
         }
 
-        VoteSystem.VoteResult result = voteSystem.tallyPKVotes(pkVotes, pkCandidates, policeChief);
+        VoteSystem.VoteResult result = voteSystem.tallyPKVotes(pkVotes, pkCandidates, policeChief, state.getAlivePlayers());
 
         if (!result.getTopCandidates().isEmpty()) {
             Player votedOut = result.getTopCandidates().get(0);
@@ -268,7 +273,10 @@ public class GameEngine {
             }
         }
 
-        stateMachine.setPkTied(false);
+        // PK 仍平票则保留 pkTied，否则重置
+        if (!result.isTied()) {
+            stateMachine.setPkTied(false);
+        }
 
         // 检查游戏结束
         String winner = ruleEngine.checkWinner(state);
@@ -284,6 +292,13 @@ public class GameEngine {
     // ========== 猎人开枪 ==========
 
     /**
+     * 检查猎人是否可以开枪（已死亡且非毒杀）
+     */
+    public boolean canHunterShoot(int hunterIndex) {
+        return ruleEngine.canHunterShoot(state, hunterIndex);
+    }
+
+    /**
      * 猎人开枪
      */
     public void hunterShoot(int hunterIndex, int targetIndex) {
@@ -297,6 +312,50 @@ public class GameEngine {
         }
     }
 
+    // ========== 狼王带走一人 ==========
+
+    /**
+     * 狼王带走一名玩家
+     * 当狼王被投票出局或自爆时（非毒杀），可以带走一名玩家
+     *
+     * @param wolfKingIndex 狼王玩家编号
+     * @param targetIndex   要带走的目标玩家编号
+     * @return 是否成功带走
+     */
+    public boolean wolfKingTakeSomeone(int wolfKingIndex, int targetIndex) {
+        Player wolfKing = findPlayer(wolfKingIndex);
+        if (wolfKing == null) return false;
+        if (!ruleEngine.canWolfKingTakeSomeone(wolfKing)) return false;
+
+        Player target = findPlayer(targetIndex);
+        if (target == null || !target.isAlive()) return false;
+        if (target.getPlayerIndex() == wolfKingIndex) return false; // 不能带走自己
+
+        // 带走目标玩家
+        target.setAlive(false);
+        target.setDiedRound(state.getCurrentRound());
+        target.setDiedReason("alphaKilled");
+        wolfKing.setWolfKingTookSomeone(true);
+
+        // 检查游戏结束
+        String winner = ruleEngine.checkWinner(state);
+        if (winner != null) {
+            state.setWinner(winner);
+            state.setCurrentPhase(GameState.Phase.GAME_OVER);
+            state.setFinishedAt(System.currentTimeMillis());
+        }
+
+        return true;
+    }
+
+    /**
+     * 检查狼王是否可以带走一人
+     */
+    public boolean canWolfKingTakeSomeone(int wolfKingIndex) {
+        Player wolfKing = findPlayer(wolfKingIndex);
+        return ruleEngine.canWolfKingTakeSomeone(wolfKing);
+    }
+
     // ========== 警徽 ==========
 
     /**
@@ -304,6 +363,68 @@ public class GameEngine {
      */
     public void handlePoliceBadge(int deadChiefIndex, String action, int targetIndex) {
         nightHandler.processPoliceBadge(state, deadChiefIndex, action, targetIndex);
+    }
+
+    /**
+     * 设置警长（同时更新 Player 的 isPolice/hasPoliceBadge 字段）
+     */
+    public void setPoliceChief(int playerIndex) {
+        // 先清除旧警长
+        clearPoliceChief();
+        state.setPoliceChief(playerIndex);
+        // 有新警长则警徽未被撕毁
+        state.setPoliceBadgeDestroyed(false);
+        Player chief = findPlayer(playerIndex);
+        if (chief != null) {
+            chief.setPolice(true);
+            chief.setHasPoliceBadge(true);
+        }
+    }
+
+    /**
+     * 清除警长（撕毁警徽或警长死亡）
+     */
+    public void clearPoliceChief() {
+        Integer oldChief = state.getPoliceChief();
+        if (oldChief != null) {
+            Player p = findPlayer(oldChief);
+            if (p != null) {
+                p.setPolice(false);
+                p.setHasPoliceBadge(false);
+            }
+        }
+        state.setPoliceChief(null);
+        state.setPoliceBadgeDestroyed(true);
+    }
+
+    /**
+     * 转移警徽给指定玩家
+     */
+    public void transferPoliceBadge(int targetIndex) {
+        clearPoliceChief();
+        state.setPoliceBadgeDestroyed(false); // 转移不算撕毁
+        setPoliceChief(targetIndex);
+    }
+
+    /**
+     * 设置 PK 候选人
+     */
+    public void setPkCandidates(List<Integer> indices) {
+        state.setPkCandidates(indices);
+    }
+
+    /**
+     * 清除 PK 候选人
+     */
+    public void clearPkCandidates() {
+        state.setPkCandidates(null);
+    }
+
+    /**
+     * 白天投票出局后进入遗言阶段（仅该出局玩家发表遗言，结束后轮次+1进入下一夜）
+     */
+    public void enterVoteOutLastWords(int playerIndex) {
+        stateMachine.enterVoteOutLastWords(playerIndex);
     }
 
     // ========== 查询 ==========
@@ -364,7 +485,7 @@ public class GameEngine {
      */
     public boolean wolfExplode(int wolfIndex) {
         Player wolf = findPlayer(wolfIndex);
-        if (wolf == null || !wolf.isAlive() || wolf.getRole() != Role.WEREWOLF) {
+        if (wolf == null || !wolf.isAlive() || (wolf.getRole() != Role.WEREWOLF && wolf.getRole() != Role.WOLF_KING)) {
             return false;
         }
         // 只能在白天发言或投票阶段自爆

@@ -63,15 +63,22 @@ public class BoardConfig {
 
     /**
      * 12人局：4狼 + 预言家、女巫、猎人 + (守卫/白痴) + 4民
-     * @param hasGuard true则第4神职为守卫，false则为白痴
+     * 选守卫时：3小狼+1狼王 代替 4小狼
+     * @param hasGuard true则第4神职为守卫（同时引入狼王），false则为白痴
      */
     public static BoardConfig create12Player(boolean hasGuard) {
         Role fourthGod = hasGuard ? Role.GUARD : Role.IDIOT;
-        List<Role> roles = Arrays.asList(
-                Role.WEREWOLF, Role.WEREWOLF, Role.WEREWOLF, Role.WEREWOLF,
-                Role.SEER, Role.WITCH, Role.HUNTER, fourthGod,
-                Role.VILLAGER, Role.VILLAGER, Role.VILLAGER, Role.VILLAGER
-        );
+        List<Role> wolves;
+        if (hasGuard) {
+            // 选守卫时：3小狼 + 1狼王
+            wolves = Arrays.asList(Role.WEREWOLF, Role.WEREWOLF, Role.WEREWOLF, Role.WOLF_KING);
+        } else {
+            // 不选守卫时：4小狼
+            wolves = Arrays.asList(Role.WEREWOLF, Role.WEREWOLF, Role.WEREWOLF, Role.WEREWOLF);
+        }
+        List<Role> roles = new ArrayList<>(wolves);
+        roles.addAll(Arrays.asList(Role.SEER, Role.WITCH, Role.HUNTER, fourthGod));
+        roles.addAll(Arrays.asList(Role.VILLAGER, Role.VILLAGER, Role.VILLAGER, Role.VILLAGER));
         return new BoardConfig(12, 4, roles);
     }
 

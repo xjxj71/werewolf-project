@@ -12,8 +12,10 @@ import java.util.List;
  * 管理游戏阶段流转
  *
  * 夜晚阶段顺序: GUARD_NIGHT(12人局) → WOLF_NIGHT → SEER_NIGHT → WITCH_NIGHT → DAYBREAK
- * 白天阶段顺序: DAYBREAK → LAST_WORDS(如有死者) → DAY_SPEECH → VOTING → (PK if tied) → next night
+ * 白天阶段顺序: DAYBREAK → LAST_WORDS(仅首夜有死者) → DAY_SPEECH → VOTING → (PK if tied) → next night
  * 如果投票平票: VOTING → PK_SPEECH → PK_VOTING → (still tied → next night)
+ * 遗言规则: 仅首夜出局玩家、以及白天投票出局玩家有遗言（投票出局遗言由 enterVoteOutLastWords 进入，
+ *          遗言结束后直接轮次+1进入下一夜）
  */
 public class GameStateMachine {
 
@@ -58,15 +60,27 @@ public class GameStateMachine {
                 next = Phase.DAYBREAK;
                 break;
             case DAYBREAK:
-                // 天亮后检查是否有遗言需要说
-                if (hasDeadPlayers()) {
+                // 只有首夜出局玩家有遗言；之后夜晚出局无遗言
+                if (state.getCurrentRound() == 1 && hasDeadPlayers()) {
                     next = Phase.LAST_WORDS;
                 } else {
                     next = Phase.DAY_SPEECH;
                 }
                 break;
             case LAST_WORDS:
-                next = Phase.DAY_SPEECH;
+                if (state.isLastWordsAfterVote()) {
+                    // 白天投票出局遗言结束 → 清状态、轮次+1 进入下一夜
+                    state.setLastWordsAfterVote(false);
+                    state.setLastWordsPlayerIndex(null);
+                    state.setPkCandidates(null);
+                    state.setWolfExploded(false);
+                    state.setExplodedWolfIndex(null);
+                    state.setCurrentRound(state.getCurrentRound() + 1);
+                    next = determineNightStartPhase();
+                } else {
+                    // 首夜死亡遗言结束 → 白天发言
+                    next = Phase.DAY_SPEECH;
+                }
                 break;
             case DAY_SPEECH:
                 if (state.isWolfExploded()) {
@@ -138,14 +152,19 @@ public class GameStateMachine {
             case GUARD_NIGHT:
                 return player.getRole() == Role.GUARD;
             case WOLF_NIGHT:
-                return player.getRole() == Role.WEREWOLF;
+                return player.getRole() == Role.WEREWOLF || player.getRole() == Role.WOLF_KING;
             case SEER_NIGHT:
                 return player.getRole() == Role.SEER;
             case WITCH_NIGHT:
                 return player.getRole() == Role.WITCH;
             case LAST_WORDS:
-                // 遗言需要死者来说
-                return !player.isAlive() && player.getDiedReason() != null;
+                if (state.isLastWordsAfterVote()) {
+                    // 投票出局遗言：仅出局玩家本人
+                    Integer idx = state.getLastWordsPlayerIndex();
+                    return idx != null && idx.intValue() == playerIndex;
+                }
+                // 首夜死亡遗言需要死者来说
+                return state.getCurrentRound() == 1 && !player.isAlive() && player.getDiedReason() != null;
             case DAY_SPEECH:
                 return player.isAlive();
             case VOTING:
@@ -179,8 +198,16 @@ public class GameStateMachine {
                 // 没有女巫则跳过
                 return !hasRoleInAlivePlayers(players, Role.WITCH);
             case LAST_WORDS:
-                // 没有死者则跳过遗言
-                return !hasDeadPlayers();
+                if (state.isLastWordsAfterVote()) {
+                    Integer idx = state.getLastWordsPlayerIndex();
+                    if (idx == null) return true;
+                    for (Player p : players) {
+                        if (p.getPlayerIndex() == idx) return p.isAlive();
+                    }
+                    return true;
+                }
+                // 非首夜或没有死者则跳过遗言
+                return state.getCurrentRound() != 1 || !hasDeadPlayers();
             case PK_SPEECH:
             case PK_VOTING:
                 // 没有 PK 则跳过
@@ -216,6 +243,18 @@ public class GameStateMachine {
      */
     public void setPkTied(boolean pkTied) {
         this.pkTied = pkTied;
+    }
+
+    /**
+     * 白天投票出局后进入遗言阶段（仅该出局玩家发表遗言，结束后进入下一夜）
+     *
+     * @param playerIndex 投票出局的玩家编号（1-based）
+     */
+    public void enterVoteOutLastWords(int playerIndex) {
+        state.setPkCandidates(null);
+        state.setLastWordsAfterVote(true);
+        state.setLastWordsPlayerIndex(playerIndex);
+        state.setCurrentPhase(Phase.LAST_WORDS);
     }
 
     /**
@@ -280,8 +319,7 @@ public class GameStateMachine {
      * 检查玩家是否为 PK 候选人
      */
     private boolean isPKCandidate(int playerIndex) {
-        // PK 候选人判断基于当前状态，此处简化处理
-        // 实际 PK 候选人由外部设置
-        return pkTied;
+        List<Integer> candidates = state.getPkCandidates();
+        return candidates != null && candidates.contains(playerIndex);
     }
 }

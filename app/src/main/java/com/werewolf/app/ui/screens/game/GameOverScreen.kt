@@ -1,0 +1,278 @@
+package com.werewolf.app.ui.screens.game
+
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.werewolf.app.ui.components.ConfettiOverlay
+import com.werewolf.app.ui.theme.WerewolfTheme
+import com.werewolf.app.viewmodel.PlayerInfo
+import com.werewolf.engine.model.Role
+
+@OptIn(ExperimentalTextApi::class)
+@Composable
+fun GameOverScreen(
+    winner: String,
+    players: List<PlayerInfo>,
+    humanRole: Role?,
+    rounds: Int = 0,
+    durationMs: Long = 0,
+    onBackToMenu: () -> Unit,
+    onPlayAgain: () -> Unit
+) {
+    val extra = WerewolfTheme.extraColors
+    val goodPlayers = players.filter { it.role.camp != "wolf" }
+    val wolfPlayers = players.filter { it.role.camp == "wolf" }
+
+    // Victory animation
+    var showContent by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { showContent = true }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "victory")
+    val trophyScale by infiniteTransition.animateFloat(
+        initialValue = 0.8f, targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(tween(1000, easing = EaseInOut), RepeatMode.Reverse),
+        label = "trophyBounce"
+    )
+    val titleGlow by infiniteTransition.animateFloat(
+        initialValue = 0.6f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOut), RepeatMode.Reverse),
+        label = "titleGlow"
+    )
+
+    // Stats calculation
+    val totalRounds = players.size // approximate
+    val wolfCount = wolfPlayers.size
+    val goodCount = goodPlayers.size
+    val humanWon = humanRole?.let { role ->
+        if (role.camp == "wolf") winner.contains("狼") else !winner.contains("狼")
+    } ?: false
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Confetti overlay for winning
+        ConfettiOverlay(
+            modifier = Modifier.fillMaxSize(),
+            isActive = true,
+            particleCount = 100
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.92f))
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(32.dp))
+
+            // Animated trophy
+            Text(
+                text = "🏆",
+                fontSize = 56.sp,
+                modifier = Modifier.scale(trophyScale)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Gradient title with glow
+            Text(
+                text = if (winner.contains("胜利")) winner else "$winner 胜利",
+                style = TextStyle(
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    brush = Brush.linearGradient(
+                        listOf(extra.gold, extra.goldGlow, extra.gold)
+                    )
+                ),
+                modifier = Modifier.graphicsLayer { alpha = titleGlow }
+            )
+
+            Text(
+                "游戏结束",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (durationMs > 0) {
+                val totalSec = durationMs / 1000
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "⏱ 总用时 " + String.format(
+                        java.util.Locale.US, "%02d:%02d",
+                        totalSec / 60, totalSec % 60
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (humanRole != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                                        text = if (humanWon) "🌟 你的身份: ${humanRole.emoji} ${humanRole.displayName} — 你赢了！"
+                           else "💔 你的身份: ${humanRole.emoji} ${humanRole.displayName} — 惜败",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (humanWon) extra.gold else MaterialTheme.colorScheme.error
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Stats summary row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                StatBadge(label = "总轮数", value = "$rounds", color = extra.accentCyan)
+                StatBadge(label = "狼人", value = "${wolfCount}", color = extra.roleWolf)
+                StatBadge(label = "好人", value = "${goodCount}", color = extra.roleVillager)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TeamColumn(
+                    title = "好人阵营",
+                    titleColor = MaterialTheme.colorScheme.tertiary,
+                    players = goodPlayers,
+                    modifier = Modifier.weight(1f)
+                )
+                TeamColumn(
+                    title = "狼人阵营",
+                    titleColor = MaterialTheme.colorScheme.error,
+                    players = wolfPlayers,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onBackToMenu,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("返回菜单", fontSize = 14.sp)
+                }
+                Button(
+                    onClick = onPlayAgain,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    Text("再来一局", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatBadge(label: String, value: String, color: androidx.compose.ui.graphics.Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = color)
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun TeamColumn(
+    title: String,
+    titleColor: androidx.compose.ui.graphics.Color,
+    players: List<PlayerInfo>,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = titleColor,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(players) { p ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (p.isAlive) 1f else 0.5f)
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(p.emoji, fontSize = 16.sp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column {
+                        Text(
+                            p.name,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            p.role.displayName + if (p.speechMs > 0) String.format(
+                                java.util.Locale.US, " · 发言 %.1fs", p.speechMs / 1000.0
+                            ) else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!p.isAlive) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text("💀", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}

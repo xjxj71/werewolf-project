@@ -4,6 +4,8 @@ import com.werewolf.data.db.GameDao
 import com.werewolf.data.entity.GameSessionEntity
 import com.werewolf.engine.model.Player
 import com.werewolf.engine.model.Role
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,15 +34,15 @@ class GameRepository @Inject constructor(
     private val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA)
 
     /**
-     * 保存对战结果到 Room
+     * 保存对战结果到 Room（Room 的 DAO 是阻塞式，必须在 IO 线程调用）
      */
-    fun saveGameResult(
+    suspend fun saveGameResult(
         boardSize: Int,
         humanPlayer: Player,
         winner: String,
         rounds: Int,
         gameMode: String = "human"
-    ): Long {
+    ): Long = withContext(Dispatchers.IO) {
         val entity = GameSessionEntity().apply {
             boardType = "$boardSize"
             humanPlayerId = humanPlayer.playerIndex
@@ -52,17 +54,17 @@ class GameRepository @Inject constructor(
             createdAt = System.currentTimeMillis()
             finishedAt = System.currentTimeMillis()
         }
-        return gameDao.insertGame(entity)
+        gameDao.insertGame(entity)
     }
 
     /**
      * 保存观战模式结果
      */
-    fun saveSpectatorResult(
+    suspend fun saveSpectatorResult(
         boardSize: Int,
         winner: String,
         rounds: Int
-    ): Long {
+    ): Long = withContext(Dispatchers.IO) {
         val entity = GameSessionEntity().apply {
             boardType = "$boardSize"
             humanPlayerId = 0
@@ -74,7 +76,7 @@ class GameRepository @Inject constructor(
             createdAt = System.currentTimeMillis()
             finishedAt = System.currentTimeMillis()
         }
-        return gameDao.insertGame(entity)
+        gameDao.insertGame(entity)
     }
 
     /**
@@ -93,10 +95,10 @@ class GameRepository @Inject constructor(
     fun getTotalGames(): Int = gameDao.getTotalFinishedGames()
 
     fun getWinRate(): Int {
-        val total = getTotalGames()
-        if (total == 0) return 0
-        val wins = gameDao.getWinCountByCamp("good") + gameDao.getWinCountByCamp("wolf")
-        return wins * 100 / total
+        // 按“身份阵营 == 获胜阵营”统计，观战局不参与胜率
+        val played = getAllResults().filter { it.gameMode != "spectator" }
+        if (played.isEmpty()) return 0
+        return played.count { it.isWin } * 100 / played.size
     }
 
     fun getStatsByRole(): Map<String, Pair<Int, Int>> {
@@ -108,11 +110,9 @@ class GameRepository @Inject constructor(
     fun getTotalByMode(mode: String): Int = gameDao.getTotalByMode(mode)
 
     fun getWinRateByMode(mode: String): Int {
-        val total = getTotalByMode(mode)
-        if (total == 0) return 0
-        val wins = gameDao.getWinCountByCampAndMode("good", mode) +
-                   gameDao.getWinCountByCampAndMode("wolf", mode)
-        return wins * 100 / total
+        val played = getResultsByMode(mode).filter { it.gameMode != "spectator" }
+        if (played.isEmpty()) return 0
+        return played.count { it.isWin } * 100 / played.size
     }
 
     fun getStatsByRoleAndMode(mode: String): Map<String, Pair<Int, Int>> {

@@ -34,8 +34,14 @@ public class RoleAllocator {
         if (config == null) {
             throw new IllegalArgumentException("BoardConfig 不能为空");
         }
+        if (humanRole == null) {
+            throw new IllegalArgumentException("humanRole 不能为 null");
+        }
 
         List<Role> allRoles = new ArrayList<>(config.getRoles());
+        if (!allRoles.contains(humanRole)) {
+            throw new IllegalArgumentException("板型中不包含指定角色: " + humanRole);
+        }
         // 从角色列表中移除一个真人角色
         allRoles.remove(humanRole);
         // 剩余角色随机

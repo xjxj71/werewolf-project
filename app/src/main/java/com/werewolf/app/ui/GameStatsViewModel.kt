@@ -1,5 +1,6 @@
 package com.werewolf.app.ui
 
+import kotlinx.coroutines.Job
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.werewolf.app.viewmodel.GameRepository
@@ -48,7 +49,7 @@ class GameStatsViewModel @Inject constructor(
         }
     }
 
-    private var statsJob: kotlinx.coroutines.Job? = null
+    private var statsJob: Job? = null
 
     private fun refreshStats(mode: String) {
         statsJob?.cancel()

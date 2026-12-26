@@ -175,9 +175,10 @@ class SpectatorViewModel @Inject constructor(
             val wolfPersona = personas[wolf.personaId]
             val target = if (wolfPersona != null) {
                 try {
+                    val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
                     val decision = withTimeoutOrNull(10_000) {
                         withContext(Dispatchers.IO) {
-                            aiEngine.makeNightDecision("wolf", wolfPersona, wolf, engine.state, buildSecretInfo(wolf))
+                            aiEngine.makeNightDecision("wolf", wolfPersona, wolf, engine.state, buildSecretInfo(wolf), chatContext)
                         }
                     }
                     val t = decision?.targetIndex ?: -1
@@ -213,7 +214,24 @@ class SpectatorViewModel @Inject constructor(
 
         val guard = engine.getPlayerByRole(Role.GUARD)
         if (guard != null) {
-            val target = engine.getRandomTarget(guard.playerIndex)
+            val persona = personas[guard.personaId]
+            val target = if (persona != null) {
+                try {
+                    val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
+                    val decision = withTimeoutOrNull(10_000) {
+                        withContext(Dispatchers.IO) {
+                            aiEngine.makeNightDecision("guard", persona, guard, engine.state, buildSecretInfo(guard), chatContext)
+                        }
+                    }
+                    val t = decision?.targetIndex ?: -1
+                    if (t >= 0 && (t == 0 || engine.state.alivePlayers.any { it.playerIndex == t })) t
+                    else engine.getRandomTarget(guard.playerIndex)
+                } catch (_: Exception) {
+                    engine.getRandomTarget(guard.playerIndex)
+                }
+            } else {
+                engine.getRandomTarget(guard.playerIndex)
+            }
             engine.guardProtect(target)
             gameRecorder.recordNightAction(engine.state.currentRound, "guard", guard.playerIndex, target, "protect", null)
         }
@@ -254,9 +272,10 @@ class SpectatorViewModel @Inject constructor(
             }
             // AI女巫决策：LLM（带超时）
             try {
+                val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
                 val decision = withTimeoutOrNull(15000) {
                     withContext(Dispatchers.IO) {
-                        aiEngine.makeNightDecision("witch", persona ?: return@withContext null, witch, engine.state, "")
+                        aiEngine.makeNightDecision("witch", persona ?: return@withContext null, witch, engine.state, "", chatContext)
                     }
                 }
                 if (decision != null) {
@@ -393,7 +412,7 @@ class SpectatorViewModel @Inject constructor(
                 delay((600 / speedMultiplier).toLong())
 
                 // 狼人自爆检查：存活狼人有概率在发言后自爆（模拟策略性自爆）
-                if (player.role == Role.WEREWOLF && engine.state.aliveWolves.size > 1) {
+                if ((player.role == Role.WEREWOLF || player.role == Role.WOLF_KING) && engine.state.aliveWolves.size > 1) {
                     val explodeChance = when {
                         engine.state.currentRound <= 2 -> 0.05f  // 前两轮低概率
                         engine.state.alivePlayers.size <= 5 -> 0.15f // 残局高概率
@@ -431,8 +450,9 @@ class SpectatorViewModel @Inject constructor(
             })
             val persona = personas[player.personaId]
             val name = persona?.name ?: "${player.playerIndex}号"
+            val isPolice = engine.state.policeChief != null && engine.state.policeChief == player.playerIndex
             addSystem("🗳️", "${player.playerIndex}号 $name 投票 → ${target}号")
-            gameRecorder.recordVote(engine.state.currentRound, player.playerIndex, target)
+            gameRecorder.recordVote(engine.state.currentRound, player.playerIndex, target, isPolice)
             delay((200 / speedMultiplier).toLong())
         }
 
@@ -661,8 +681,9 @@ class SpectatorViewModel @Inject constructor(
             })
             val persona = voterPersona
             val name = persona?.name ?: "${voter.playerIndex}号"
+            val isPolice = engine.state.policeChief != null && engine.state.policeChief == voter.playerIndex
             addSystem("🗳️", "${voter.playerIndex}号 $name 投票 → ${target}号")
-            gameRecorder.recordVote(engine.state.currentRound, voter.playerIndex, target)
+            gameRecorder.recordVote(engine.state.currentRound, voter.playerIndex, target, isPolice)
             delay((200 / speedMultiplier).toLong())
         }
 
@@ -707,9 +728,10 @@ class SpectatorViewModel @Inject constructor(
     private suspend fun aiHunterShootTarget(hunter: Player): Int {
         val hunterPersona = personas[hunter.personaId] ?: return engine.getRandomTarget(hunter.playerIndex)
         return try {
+            val chatContext = messages.takeLast(10).joinToString("\n") { "${it.emoji}${it.sender}: ${it.content}" }
             val decision = withTimeoutOrNull(10_000) {
                 withContext(Dispatchers.IO) {
-                    aiEngine.makeNightDecision("hunter", hunterPersona, hunter, engine.state, buildSecretInfo(hunter))
+                    aiEngine.makeNightDecision("hunter", hunterPersona, hunter, engine.state, buildSecretInfo(hunter), chatContext)
                 }
             }
             val t = decision?.targetIndex ?: -1
@@ -785,7 +807,7 @@ class SpectatorViewModel @Inject constructor(
     private fun buildSecretInfo(player: Player): String {
         val sb = StringBuilder()
         sb.append("你的身份：${player.role.displayName}")
-        if (player.role == Role.WEREWOLF) {
+        if (player.role == Role.WEREWOLF || player.role == Role.WOLF_KING) {
             val wolves = engine.state.aliveWolves.filter { it.playerIndex != player.playerIndex }
             if (wolves.isNotEmpty()) {
                 sb.append("\n狼队友：${wolves.joinToString("、") { "${it.playerIndex}号" }}")

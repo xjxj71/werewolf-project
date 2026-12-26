@@ -1,0 +1,362 @@
+package com.werewolf.app.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.werewolf.app.ui.SettingsViewModel
+import com.werewolf.app.ui.TestResult
+import com.werewolf.app.ui.components.GlassCard
+import com.werewolf.app.ui.components.WerewolfPrimaryButton
+import com.werewolf.app.ui.components.WerewolfSecondaryButton
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    onBack: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
+    val state by viewModel.config.collectAsState()
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+    )
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        viewModel.save()
+                        onBack()
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Spacer(modifier = Modifier.height(4.dp))
+
+            SectionLabel("服务商")
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = state.providerPreset == "alibaba",
+                            onClick = { viewModel.selectProvider("alibaba") },
+                            label = { Text("阿里云 Token Plan", fontSize = 13.sp) }
+                        )
+                        FilterChip(
+                            selected = state.providerPreset == "mimo",
+                            onClick = { viewModel.selectProvider("mimo") },
+                            label = { Text("小米 Token Plan", fontSize = 13.sp) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = state.providerPreset == "custom",
+                            onClick = { viewModel.selectProvider("custom") },
+                            label = { Text("自定义第三方提供商", fontSize = 13.sp) }
+                        )
+                    }
+                    Text(
+                        text = "选预设会自动填入官方地址；模型 ID 点「获取模型」后从列表选择，获取失败可直接手动填写",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            SectionLabel("LLM 配置")
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.llmApiKey,
+                        onValueChange = { v -> viewModel.updateField { copy(llmApiKey = v) } },
+                        label = { Text("API Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = state.llmModelId,
+                            onValueChange = { v -> viewModel.updateField { copy(llmModelId = v) } },
+                            label = { Text("Model ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        TextButton(
+                            onClick = { viewModel.fetchLlmModels() },
+                            enabled = !state.llmModelsLoading && state.llmApiKey.isNotBlank()
+                        ) {
+                            Text(if (state.llmModelsLoading) "获取中..." else "获取模型")
+                        }
+                    }
+                    if (state.llmModelOptions.isNotEmpty()) {
+                        ModelPicker(
+                            options = state.llmModelOptions,
+                            onSelect = { model -> viewModel.updateField { copy(llmModelId = model) } }
+                        )
+                    }
+                    state.llmModelsHint?.let { hint ->
+                        Text(
+                            text = hint,
+                            fontSize = 12.sp,
+                            color = if (hint.startsWith("获取失败")) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    OutlinedTextField(
+                        value = state.llmApiUrl,
+                        onValueChange = { v -> viewModel.updateField { copy(llmApiUrl = v, providerPreset = "custom") } },
+                        label = { Text("API URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { viewModel.resetLlmDefaults() }) {
+                            Text("恢复默认")
+                        }
+                    }
+                    WerewolfPrimaryButton(
+                        onClick = { viewModel.testLLM() },
+                        text = if (state.llmTestResult is TestResult.Testing) "测试中..." else "测试 LLM 连接",
+                        enabled = state.llmApiKey.isNotBlank() && state.llmTestResult !is TestResult.Testing
+                    )
+                    TestResultIndicator(state.llmTestResult)
+                }
+            }
+
+            SectionLabel("TTS 配置 (可选)")
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.ttsApiKey,
+                        onValueChange = { v -> viewModel.updateField { copy(ttsApiKey = v) } },
+                        label = { Text("TTS API Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = state.ttsModelId,
+                            onValueChange = { v -> viewModel.updateField { copy(ttsModelId = v) } },
+                            label = { Text("TTS Model ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        TextButton(
+                            onClick = { viewModel.fetchTtsModels() },
+                            enabled = !state.ttsModelsLoading && state.ttsApiKey.isNotBlank()
+                        ) {
+                            Text(if (state.ttsModelsLoading) "获取中..." else "获取模型")
+                        }
+                    }
+                    if (state.ttsModelOptions.isNotEmpty()) {
+                        ModelPicker(
+                            options = state.ttsModelOptions,
+                            onSelect = { model -> viewModel.updateField { copy(ttsModelId = model) } }
+                        )
+                    }
+                    state.ttsModelsHint?.let { hint ->
+                        Text(
+                            text = hint,
+                            fontSize = 12.sp,
+                            color = if (hint.startsWith("获取失败")) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    OutlinedTextField(
+                        value = state.ttsApiUrl,
+                        onValueChange = { v -> viewModel.updateField { copy(ttsApiUrl = v, providerPreset = "custom") } },
+                        label = { Text("TTS API URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { viewModel.resetTtsDefaults() }) {
+                            Text("恢复默认")
+                        }
+                    }
+                    WerewolfPrimaryButton(
+                        onClick = { viewModel.testTTS() },
+                        text = if (state.ttsTestResult is TestResult.Testing) "测试中..." else "测试 TTS 连接",
+                        enabled = state.ttsApiKey.isNotBlank() && state.ttsTestResult !is TestResult.Testing
+                    )
+                    TestResultIndicator(state.ttsTestResult)
+                }
+            }
+
+            WerewolfSecondaryButton(
+                onClick = {
+                    viewModel.save()
+                    onBack()
+                },
+                text = "保存并返回"
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+/** 模型下拉选择器：选择后写入上方 Model ID 输入框（输入框仍可直接手动编辑） */
+@Composable
+private fun ModelPicker(
+    options: List<String>,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }) {
+            Text("选择模型 (${options.size}) ▾")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { model ->
+                DropdownMenuItem(
+                    text = { Text(model, fontSize = 13.sp) },
+                    onClick = {
+                        onSelect(model)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+@Composable
+private fun TestResultIndicator(result: TestResult) {
+    when (result) {
+        is TestResult.Testing -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp
+                )
+                Text("正在测试...", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        is TestResult.Success -> {
+            Text(
+                text = result.reply,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary
+            )
+        }
+        is TestResult.Error -> {
+            Text(
+                text = result.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        is TestResult.None -> {}
+    }
+}

@@ -128,8 +128,16 @@ public class RuleEngine {
             return false;
         }
 
-        // 被投票或被狼刀可以开枪
-        return "voted".equals(hunter.getDiedReason()) || "killed".equals(hunter.getDiedReason());
+        // 已经开过枪（被猎人射杀/被狼王带走后不会二次开火）
+        if (hunter.isHunterShot()) {
+            return false;
+        }
+
+        // 除毒杀外，被投票、被狼刀、被狼王带走、被猎人射杀都可以开枪
+        return "voted".equals(hunter.getDiedReason())
+                || "killed".equals(hunter.getDiedReason())
+                || "alphaKilled".equals(hunter.getDiedReason())
+                || "shot".equals(hunter.getDiedReason());
     }
 
     /**
@@ -149,6 +157,24 @@ public class RuleEngine {
         }
 
         return "voted".equals(idiot.getDiedReason());
+    }
+
+    /**
+     * 狼王带走一人检查
+     * 条件: 狼王被投票出局或被猎人射杀（非毒杀）时可以带走一名玩家
+     *
+     * @param wolfKing 狼王玩家
+     * @return 是否可以带走一人
+     */
+    public boolean canWolfKingTakeSomeone(Player wolfKing) {
+        if (wolfKing == null) return false;
+        if (wolfKing.getRole() != Role.WOLF_KING) return false;
+        if (wolfKing.isAlive()) return false;
+        if (wolfKing.isWolfKingTookSomeone()) return false;
+        // 被毒杀不能带走人
+        if ("poisoned".equals(wolfKing.getDiedReason())) return false;
+        // 被投票出局、被猎人射杀、自爆 都可以带走人
+        return true;
     }
 
     /**
@@ -243,26 +269,20 @@ public class RuleEngine {
                     victim.setDiedRound(round);
                     victim.setDiedReason("killed");
                     deadPlayers.add(victim);
-                    desc.append(victim.getRole().getDisplayName()).append(" ").append(wolfTarget)
-                            .append("号 被狼人击杀（同守同救）");
                 } else if (guardSaved) {
                     // 守卫守中，女巫没救 → 平安夜
-                    desc.append("守卫守护成功，无人死亡");
+                    // no death
                 } else if (witchSaved) {
                     // 女巫救人，守卫没守 → 平安夜
-                    desc.append("女巫救人成功，").append(wolfTarget).append("号 幸免于难");
+                    // no death
                 } else {
                     // 没守没救 → 死亡
                     victim.setAlive(false);
                     victim.setDiedRound(round);
                     victim.setDiedReason("killed");
                     deadPlayers.add(victim);
-                    desc.append(victim.getRole().getDisplayName()).append(" ").append(wolfTarget)
-                            .append("号 被狼人击杀");
                 }
             }
-        } else {
-            desc.append("狼人空刀");
         }
 
         // 4. 处理女巫毒人（与狼刀无关）
@@ -273,16 +293,17 @@ public class RuleEngine {
                 poisoned.setDiedRound(round);
                 poisoned.setDiedReason("poisoned");
                 deadPlayers.add(poisoned);
-                if (desc.length() > 0) {
-                    desc.append("；");
-                }
-                desc.append(poisoned.getRole().getDisplayName()).append(" ").append(witchPoisonTarget)
-                        .append("号 被女巫毒杀");
             }
         }
 
-        if (deadPlayers.isEmpty() && !wolfDidNothing) {
-            desc.append("，夜晚平安夜");
+        // 构建简洁描述：只显示死亡/平安，不暴露机制
+        if (deadPlayers.isEmpty()) {
+            desc.append("平安夜");
+        } else {
+            for (int i = 0; i < deadPlayers.size(); i++) {
+                if (i > 0) desc.append("、");
+                desc.append(deadPlayers.get(i).getPlayerIndex()).append("号 死亡");
+            }
         }
 
         return new NightResult(deadPlayers, desc.toString());

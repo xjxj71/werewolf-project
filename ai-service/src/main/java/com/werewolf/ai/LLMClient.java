@@ -22,7 +22,13 @@ public class LLMClient {
 
     public LLMClient(ApiConfig config) {
         this.config = config;
+        // 投票阶段会同时给所有 AI 发请求（12人局最多 11 个并发），
+        // OkHttp 默认 maxRequestsPerHost=5 会把后面的请求排队，导致投票慢很多
+        okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
+        dispatcher.setMaxRequests(64);
+        dispatcher.setMaxRequestsPerHost(32);
         this.httpClient = new OkHttpClient.Builder()
+            .dispatcher(dispatcher)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build();
@@ -49,9 +55,10 @@ public class LLMClient {
             throw new LLMException("请求构建失败: " + e.getMessage(), 0, "config_error");
         }
 
-        Response response;
-        try {
-            response = httpClient.newCall(request).execute();
+        try (Response response = httpClient.newCall(request).execute()) {
+            return parseChatResponse(response);
+        } catch (LLMException e) {
+            throw e;
         } catch (Exception e) {
             String errMsg = e.getMessage() != null ? e.getMessage() : "未知网络错误";
             if (errMsg.contains("timeout") || errMsg.contains("Timeout")) {
@@ -61,8 +68,6 @@ public class LLMClient {
             }
             throw new LLMException("网络请求失败: " + errMsg, 0, "network_error");
         }
-
-        return parseChatResponse(response);
     }
 
     public void chatAsync(String systemPrompt, String userMessage, Callback callback) {
@@ -86,11 +91,19 @@ public class LLMClient {
         }
     }
 
+    /** 关闭 HTTP 客户端，释放连接池和线程池 */
+    public void close() {
+        httpClient.dispatcher().executorService().shutdown();
+        httpClient.connectionPool().evictAll();
+    }
+
     // ========== 内部方法 ==========
 
     /**
      * 获取 API URL
-     * GLM-4.7 强制使用智谱地址，避免 Room 里的旧 OpenRouter 地址干扰
+     * - GLM-4.7 强制使用智谱地址，避免 Room 里的旧 OpenRouter 地址干扰
+     * - 小米 tokenplan key（tp- 开头）强制走 token-plan-cn.xiaomimimo.com
+     * - 只填了 Base URL（.../v1）时自动补全 /chat/completions，避免 404
      */
     private String getApiUrl() throws LLMException {
         String url = config.getLlmApiUrl();
@@ -98,12 +111,16 @@ public class LLMClient {
             throw new LLMException("API URL 未配置", 0, "config_error");
         }
         url = url.trim();
-        // GLM-4.7 系列必须用智谱地址
         String model = getModelId();
         if (model.startsWith("glm-") && url.contains("openrouter.ai")) {
-            return ApiConfig.DEFAULT_LLM_API_URL;
+            url = ApiConfig.DEFAULT_LLM_API_URL;
         }
-        return url;
+        String key = config.getLlmApiKey();
+        if (key != null && key.trim().startsWith("tp-")
+                && !url.contains("token-plan-cn.xiaomimimo.com")) {
+            url = ApiConfig.DEFAULT_MIMO_TOKEN_PLAN_API_URL;
+        }
+        return ApiConfig.ensureChatCompletionsUrl(url);
     }
 
     /**
@@ -212,8 +229,6 @@ public class LLMClient {
             throw e;
         } catch (Exception e) {
             throw new LLMException("解析响应失败: " + e.getClass().getSimpleName() + ": " + e.getMessage(), 0, "parse_error");
-        } finally {
-            try { response.close(); } catch (Exception ignored) {}
         }
     }
 }

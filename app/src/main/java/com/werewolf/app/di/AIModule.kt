@@ -29,6 +29,10 @@ object AIModule {
 
     @Provides
     @Singleton
+    fun provideModelListClient(): ModelListClient = ModelListClient()
+
+    @Provides
+    @Singleton
     fun providePromptBuilder(@ApplicationContext context: Context): PromptBuilder {
         val pb = PromptBuilder()
         val templateNames = listOf(

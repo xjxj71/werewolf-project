@@ -74,11 +74,24 @@ public class GameState {
     /** 本轮自爆的狼人编号 */
     private Integer explodedWolfIndex;
 
+    /**
+     * 当前遗言阶段是否为白天投票出局后的遗言
+     * true  → 仅投票出局玩家发表遗言，结束后轮次+1进入下一夜
+     * false → 首夜死亡遗言，结束后进入白天发言
+     */
+    private boolean lastWordsAfterVote;
+
+    /** 白天投票出局后需要发表遗言的玩家编号（1-based） */
+    private Integer lastWordsPlayerIndex;
+
     /** 游戏开始时间戳（毫秒） */
     private long startedAt;
 
     /** 游戏结束时间戳（毫秒） */
     private long finishedAt;
+
+    /** 预言家查验历史（按查验顺序） */
+    private List<SeerCheck> seerChecks = new ArrayList<>();
 
     public GameState() {
         this.currentRound = 0;
@@ -87,6 +100,18 @@ public class GameState {
         this.witchSaveUsed = false;
         this.witchPoisonUsed = false;
         this.witchSaveAvailableRound1 = false;
+    }
+
+    public List<SeerCheck> getSeerChecks() {
+        return seerChecks;
+    }
+
+    public void setSeerChecks(List<SeerCheck> seerChecks) {
+        this.seerChecks = seerChecks != null ? seerChecks : new ArrayList<>();
+    }
+
+    public void addSeerCheck(SeerCheck check) {
+        seerChecks.add(check);
     }
 
     // ========== 查询方法 ==========
@@ -105,7 +130,7 @@ public class GameState {
      */
     public List<Player> getAliveWolves() {
         return players.stream()
-                .filter(p -> p.isAlive() && p.getRole() == Role.WEREWOLF)
+                .filter(p -> p.isAlive() && (p.getRole() == Role.WEREWOLF || p.getRole() == Role.WOLF_KING))
                 .collect(Collectors.toList());
     }
 
@@ -138,17 +163,20 @@ public class GameState {
 
     /**
      * 判断游戏是否结束
-     * 狼人全部死亡 → 好人胜利
-     * 狼人数量 >= 好人数量 → 狼人胜利
+     * 仅查询状态，不修改 winner 字段
      */
     public boolean isGameOver() {
-        if (winner != null) return true;
-        String result = checkGameOver();
-        if (result != null) {
-            this.winner = result;
-            return true;
+        return winner != null || checkGameOver() != null;
+    }
+
+    /**
+     * 获取胜利阵营，首次调用时计算并缓存到 winner 字段
+     */
+    public String getWinner() {
+        if (winner == null) {
+            winner = checkGameOver();
         }
-        return false;
+        return winner;
     }
 
     /**
@@ -159,7 +187,7 @@ public class GameState {
      */
     private String checkGameOver() {
         long aliveWolves = players.stream()
-                .filter(p -> p.isAlive() && p.getRole() == Role.WEREWOLF)
+                .filter(p -> p.isAlive() && (p.getRole() == Role.WEREWOLF || p.getRole() == Role.WOLF_KING))
                 .count();
         long aliveGods = players.stream()
                 .filter(p -> p.isAlive() && p.getRole().isGod())
@@ -255,10 +283,6 @@ public class GameState {
         this.guardLastTarget = guardLastTarget;
     }
 
-    public String getWinner() {
-        return winner;
-    }
-
     public void setWinner(String winner) {
         this.winner = winner;
     }
@@ -325,5 +349,21 @@ public class GameState {
 
     public void setExplodedWolfIndex(Integer explodedWolfIndex) {
         this.explodedWolfIndex = explodedWolfIndex;
+    }
+
+    public boolean isLastWordsAfterVote() {
+        return lastWordsAfterVote;
+    }
+
+    public void setLastWordsAfterVote(boolean lastWordsAfterVote) {
+        this.lastWordsAfterVote = lastWordsAfterVote;
+    }
+
+    public Integer getLastWordsPlayerIndex() {
+        return lastWordsPlayerIndex;
+    }
+
+    public void setLastWordsPlayerIndex(Integer lastWordsPlayerIndex) {
+        this.lastWordsPlayerIndex = lastWordsPlayerIndex;
     }
 }

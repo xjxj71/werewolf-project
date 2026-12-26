@@ -28,6 +28,8 @@ class WerewolfApp : Application() {
                 gameDao.getConfig("tts_api_url")?.let { apiConfig.setTtsApiUrl(it) }
                 apiConfig.setTestPassed(gameDao.getConfig("llm_test_passed") == "true")
                 apiConfig.setTtsTestPassed(gameDao.getConfig("tts_test_passed") == "true")
+                // 清理旧版本遗留的空战绩记录（观战模式重复结算产生，无玩家/日志数据）
+                try { gameDao.deleteEmptyFinishedGames() } catch (_: Exception) {}
             } catch (e: Exception) {
                 Log.e("WerewolfApp", "启动时加载 API 配置失败: ${e.message}", e)
             }

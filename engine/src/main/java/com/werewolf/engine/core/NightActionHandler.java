@@ -3,6 +3,7 @@ package com.werewolf.engine.core;
 import com.werewolf.engine.model.GameState;
 import com.werewolf.engine.model.Player;
 import com.werewolf.engine.model.Role;
+import com.werewolf.engine.model.SeerCheck;
 
 /**
  * 夜晚行动处理器
@@ -89,7 +90,10 @@ public class NightActionHandler {
             throw new IllegalArgumentException("目标玩家不存在: " + targetIndex);
         }
 
-        return target.getCamp();
+        String camp = target.getCamp() != null ? target.getCamp() : "good";
+        // 记录查验历史，供预言家夜间决策使用
+        state.addSeerCheck(new SeerCheck(state.getCurrentRound(), targetIndex, camp));
+        return camp;
     }
 
     /**
@@ -177,6 +181,10 @@ public class NightActionHandler {
         target.setAlive(false);
         target.setDiedRound(state.getCurrentRound());
         target.setDiedReason("shot");
+
+        // 标记猎人已开枪，防止被连锁射杀时重复开火
+        Player hunter = findPlayer(state, hunterIndex);
+        if (hunter != null) hunter.setHunterShot(true);
     }
 
     /**
@@ -199,6 +207,9 @@ public class NightActionHandler {
         if (idiot == null) {
             throw new IllegalArgumentException("白痴玩家不存在: " + idiotIndex);
         }
+
+        // 标记白痴已翻牌（失去投票权）
+        idiot.setIdiotRevealed(true);
 
         // 恢复存活状态
         idiot.setAlive(true);

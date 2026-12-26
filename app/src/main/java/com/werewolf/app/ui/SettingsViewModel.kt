@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.werewolf.ai.ApiConfig
 import com.werewolf.ai.LLMClient
+import com.werewolf.ai.ModelListClient
 import com.werewolf.ai.TTSClient
 import com.werewolf.data.db.GameDao
 import com.werewolf.data.entity.UserConfigEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +22,7 @@ class SettingsViewModel @Inject constructor(
     private val apiConfig: ApiConfig,
     private val llmClient: LLMClient,
     private val ttsClient: TTSClient,
+    private val modelListClient: ModelListClient,
     private val gameDao: GameDao
 ) : ViewModel() {
 
@@ -42,23 +43,127 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val llmTestPassed = gameDao.getConfig("llm_test_passed") == "true"
             val ttsTestPassed = gameDao.getConfig("tts_test_passed") == "true"
+            val llmUrl = gameDao.getConfig("llm_api_url") ?: ApiConfig.DEFAULT_LLM_API_URL
+            val ttsUrl = gameDao.getConfig("tts_api_url") ?: ApiConfig.DEFAULT_TTS_API_URL
+            val preset = gameDao.getConfig("provider_preset") ?: inferPreset(llmUrl, ttsUrl)
             val saved = SettingsFormState(
                 llmApiKey = gameDao.getConfig("llm_api_key") ?: "",
                 llmModelId = gameDao.getConfig("llm_model_id") ?: ApiConfig.DEFAULT_LLM_MODEL_ID,
-                llmApiUrl = gameDao.getConfig("llm_api_url") ?: ApiConfig.DEFAULT_LLM_API_URL,
+                llmApiUrl = llmUrl,
                 ttsApiKey = gameDao.getConfig("tts_api_key") ?: "",
                 ttsModelId = gameDao.getConfig("tts_model_id") ?: ApiConfig.DEFAULT_TTS_MODEL_ID,
-                ttsApiUrl = gameDao.getConfig("tts_api_url") ?: ApiConfig.DEFAULT_TTS_API_URL,
+                ttsApiUrl = ttsUrl,
                 llmTestPassed = llmTestPassed,
-                ttsTestPassed = ttsTestPassed
+                ttsTestPassed = ttsTestPassed,
+                providerPreset = preset
             )
             _config.value = saved
             applyToApiConfig(saved)
         }
     }
 
+    private fun inferPreset(llmUrl: String, ttsUrl: String): String {
+        val all = "$llmUrl $ttsUrl"
+        return when {
+            all.contains("maas.aliyuncs.com") -> "alibaba"
+            all.contains("token-plan-cn.xiaomimimo.com") -> "mimo"
+            else -> "custom"
+        }
+    }
+
     fun updateField(update: SettingsFormState.() -> SettingsFormState) {
         _config.value = _config.value.update()
+    }
+
+    /**
+     * 选择服务商模板：
+     *  - alibaba：阿里云 tokenplan（LLM + qwen-audio TTS）
+     *  - mimo：小米 tokenplan（LLM + mimo TTS，同一接口地址）
+     *  - custom：自定义第三方提供商（保留当前填写内容）
+     */
+    fun selectProvider(preset: String) {
+        val s = _config.value
+        val updated = when (preset) {
+            "alibaba" -> s.copy(
+                providerPreset = "alibaba",
+                llmApiUrl = ApiConfig.ALIBABA_TOKEN_PLAN_LLM_URL,
+                llmModelId = if (s.llmModelId.isBlank() || !s.llmModelId.startsWith("qwen")) "qwen4-max" else s.llmModelId,
+                ttsApiUrl = ApiConfig.DEFAULT_TTS_QWEN_API_URL,
+                ttsModelId = if (s.ttsModelId.isBlank() || !s.ttsModelId.startsWith("qwen-audio")) ApiConfig.DEFAULT_TTS_QWEN_MODEL_ID else s.ttsModelId,
+                llmModelOptions = emptyList(), llmModelsHint = null,
+                ttsModelOptions = emptyList(), ttsModelsHint = null
+            )
+            "mimo" -> s.copy(
+                providerPreset = "mimo",
+                llmApiUrl = ApiConfig.DEFAULT_MIMO_TOKEN_PLAN_API_URL,
+                llmModelId = if (s.llmModelId.isBlank() || !s.llmModelId.startsWith("mimo")) "mimo-v2.6-flash" else s.llmModelId,
+                ttsApiUrl = ApiConfig.DEFAULT_MIMO_TOKEN_PLAN_API_URL,
+                ttsModelId = if (s.ttsModelId.isBlank() || !s.ttsModelId.startsWith("mimo")) "mimo-v2.5-tts" else s.ttsModelId,
+                llmModelOptions = emptyList(), llmModelsHint = null,
+                ttsModelOptions = emptyList(), ttsModelsHint = null
+            )
+            else -> s.copy(providerPreset = "custom")
+        }
+        _config.value = updated
+        // 已填 Key 时顺便拉一次模型列表，方便直接选择
+        if (updated.llmApiKey.isNotBlank()) fetchLlmModels()
+        if (updated.ttsApiKey.isNotBlank()) fetchTtsModels()
+    }
+
+    // ========== 模型列表自动获取 ==========
+
+    fun fetchLlmModels() {
+        val s = _config.value
+        if (s.llmApiKey.isBlank()) {
+            _config.value = s.copy(llmModelsHint = "请先填写 API Key")
+            return
+        }
+        _config.value = s.copy(llmModelsLoading = true, llmModelsHint = null)
+        viewModelScope.launch(errorHandler) {
+            try {
+                val models = withContext(Dispatchers.IO) {
+                    modelListClient.fetchModels(_config.value.llmApiUrl, _config.value.llmApiKey)
+                }
+                _config.value = _config.value.copy(
+                    llmModelOptions = models,
+                    llmModelsLoading = false,
+                    llmModelsHint = "已获取 ${models.size} 个模型，点击「选择模型」挑选（也可直接手动填写）"
+                )
+            } catch (e: Exception) {
+                _config.value = _config.value.copy(
+                    llmModelOptions = emptyList(),
+                    llmModelsLoading = false,
+                    llmModelsHint = "获取失败，请手动填写 Model ID：${e.message?.take(80)}"
+                )
+            }
+        }
+    }
+
+    fun fetchTtsModels() {
+        val s = _config.value
+        if (s.ttsApiKey.isBlank()) {
+            _config.value = s.copy(ttsModelsHint = "请先填写 TTS API Key")
+            return
+        }
+        _config.value = s.copy(ttsModelsLoading = true, ttsModelsHint = null)
+        viewModelScope.launch(errorHandler) {
+            try {
+                val models = withContext(Dispatchers.IO) {
+                    modelListClient.fetchModels(_config.value.ttsApiUrl, _config.value.ttsApiKey)
+                }
+                _config.value = _config.value.copy(
+                    ttsModelOptions = models,
+                    ttsModelsLoading = false,
+                    ttsModelsHint = "已获取 ${models.size} 个模型，点击「选择模型」挑选（也可直接手动填写）"
+                )
+            } catch (e: Exception) {
+                _config.value = _config.value.copy(
+                    ttsModelOptions = emptyList(),
+                    ttsModelsLoading = false,
+                    ttsModelsHint = "获取失败，请手动填写 TTS Model ID：${e.message?.take(80)}"
+                )
+            }
+        }
     }
 
     fun save(): Boolean {
@@ -72,6 +177,7 @@ class SettingsViewModel @Inject constructor(
             gameDao.saveConfig(UserConfigEntity().apply { key = "tts_api_key"; value = s.ttsApiKey })
             gameDao.saveConfig(UserConfigEntity().apply { key = "tts_model_id"; value = s.ttsModelId })
             gameDao.saveConfig(UserConfigEntity().apply { key = "tts_api_url"; value = s.ttsApiUrl })
+            gameDao.saveConfig(UserConfigEntity().apply { key = "provider_preset"; value = s.providerPreset })
             gameDao.saveConfig(UserConfigEntity().apply { key = "llm_test_passed"; value = if (s.llmTestPassed) "true" else "false" })
             gameDao.saveConfig(UserConfigEntity().apply { key = "tts_test_passed"; value = if (s.ttsTestPassed) "true" else "false" })
         }
@@ -82,7 +188,8 @@ class SettingsViewModel @Inject constructor(
     fun resetLlmDefaults() {
         _config.value = _config.value.copy(
             llmModelId = ApiConfig.DEFAULT_LLM_MODEL_ID,
-            llmApiUrl = ApiConfig.DEFAULT_LLM_API_URL
+            llmApiUrl = ApiConfig.DEFAULT_LLM_API_URL,
+            providerPreset = "custom"
         )
     }
 
@@ -193,9 +300,17 @@ data class SettingsFormState(
     val ttsApiKey: String = "",
     val ttsModelId: String = ApiConfig.DEFAULT_TTS_MODEL_ID,
     val ttsApiUrl: String = ApiConfig.DEFAULT_TTS_API_URL,
-    val saved: Boolean = false,
-    val llmTestResult: TestResult = TestResult.None,
-    val ttsTestResult: TestResult = TestResult.None,
     val llmTestPassed: Boolean = false,
-    val ttsTestPassed: Boolean = false
+    val ttsTestPassed: Boolean = false,
+    /** 服务商模板：alibaba / mimo / custom */
+    val providerPreset: String = "custom",
+    /** 自动获取到的可选模型 ID 列表 */
+    val llmModelOptions: List<String> = emptyList(),
+    val llmModelsLoading: Boolean = false,
+    val llmModelsHint: String? = null,
+    val ttsModelOptions: List<String> = emptyList(),
+    val ttsModelsLoading: Boolean = false,
+    val ttsModelsHint: String? = null,
+    val llmTestResult: TestResult = TestResult.None,
+    val ttsTestResult: TestResult = TestResult.None
 )

@@ -30,10 +30,11 @@ public class AIDecisionEngine {
     }
 
     public NightDecision makeNightDecision(String roleType, AIPersona persona, Player player,
-                                            GameState state, String secretInfo) {
+                                            GameState state, String secretInfo, String conversationHistory) {
         try {
             String systemPrompt = "你是狼人杀游戏中的玩家，输出JSON格式决策。";
-            String userPrompt = promptBuilder.buildNightPrompt(roleType, persona, player, state, secretInfo);
+            String userPrompt = promptBuilder.buildNightPrompt(
+                roleType, persona, player, state, secretInfo, conversationHistory);
             String response = llmClient.chat(systemPrompt, userPrompt);
             JSONObject json = parseJson(response);
             int target = json.optInt("target", -1);
@@ -41,7 +42,8 @@ public class AIDecisionEngine {
             String action = json.optString("action", "");
             return new NightDecision(target, reason, action);
         } catch (Exception e) {
-            return new NightDecision(getRandomAliveTarget(state, player), "随机选择", "");
+            // 明确标记失败：调用方（女巫等）需要据此走降级逻辑，不能当成"有效决策"
+            return new NightDecision(-1, "LLM 调用失败", "error");
         }
     }
 
@@ -109,12 +111,62 @@ public class AIDecisionEngine {
     }
 
     private JSONObject parseJson(String response) throws JSONException {
-        int start = response.indexOf('{');
-        int end = response.lastIndexOf('}');
-        if (start >= 0 && end > start) {
-            return new JSONObject(response.substring(start, end + 1));
+        if (response == null) throw new JSONException("Empty response");
+
+        // 1) 优先解析 ```json ... ```（或 ``` ... ```）代码块里的 JSON
+        int fenceIdx = response.indexOf("```");
+        while (fenceIdx >= 0) {
+            int nextFence = response.indexOf("```", fenceIdx + 3);
+            if (nextFence < 0) break;
+            String block = response.substring(fenceIdx + 3, nextFence).trim();
+            if (block.startsWith("json")) block = block.substring(4).trim();
+            JSONObject parsed = tryParseFirstObject(block);
+            if (parsed != null) return parsed;
+            fenceIdx = response.indexOf("```", nextFence + 3);
         }
+
+        // 2) 兜底：在整段回复里找第一个括号配对的合法 JSON 对象
+        //    （不能用 lastIndexOf('{') —— 含嵌套对象时会截到内层对象导致解析失败）
+        JSONObject parsed = tryParseFirstObject(response);
+        if (parsed != null) return parsed;
         throw new JSONException("No JSON found in response");
+    }
+
+    /**
+     * 从文本中提取第一个语法合法、括号平衡的 JSON 对象
+     */
+    private JSONObject tryParseFirstObject(String text) {
+        if (text == null) return null;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) != '{') continue;
+            int depth = 0;
+            boolean inString = false;
+            boolean escaped = false;
+            for (int j = i; j < text.length(); j++) {
+                char c = text.charAt(j);
+                if (inString) {
+                    if (escaped) escaped = false;
+                    else if (c == '\\') escaped = true;
+                    else if (c == '"') inString = false;
+                    continue;
+                }
+                if (c == '"') {
+                    inString = true;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        try {
+                            return new JSONObject(text.substring(i, j + 1));
+                        } catch (Exception e) {
+                            break; // 该起点不是合法 JSON，换下一个 '{'
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private int getRandomAliveTarget(GameState state, Player self) {

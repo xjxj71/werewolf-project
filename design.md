@@ -1,7 +1,7 @@
 # AI 狼人杀 App 设计方案
 
-> 版本：v1.2.1  
-> 日期：2026-03-29  
+> 版本：v1.2.2
+> 日期：2026-05-07
 > 作者：小虾 🦐
 
 ---
@@ -55,6 +55,7 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 | 角色 | 阵营 | 技能 | 备注 |
 |---|---|---|---|
 | 狼人 | 狼 | 夜间集体刀杀一人；白天伪装好人 | 狼人之间可夜间私聊 |
+| 狼王 | 狼 | 被投票出局时可带走一名玩家 | 仅 12 人局选守卫时出现（3小狼+1狼王） |
 | 预言家 | 神 | 每晚查验一人身份（狼/好人） | 查验结果仅自己可见 |
 | 女巫 | 神 | 一瓶解药 + 一瓶毒药（各限一次） | 每晚仅能使用一瓶药；能看见被刀目标（含自己）；12 人局首夜不可自救 |
 | 猎人 | 神 | 死亡时可开枪带走一人 | 被投票出局可开枪、被狼刀可开枪、被毒杀不可开枪 |
@@ -223,21 +224,18 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 
 ```json
 {
-  "persona_id": "xiaohu",
+  "id": "xiaohu",
   "name": "小狐狸",
   "emoji": "🦊",
   "personality": {
     "trait": "话多型，喜欢带节奏，表面热情实则心机",
-    "speech_style": "喜欢用反问句，经常说'你想想'、'这不对吧'",
-    "suspicion_sensitivity": 0.7,
-    "bluff_tendency": 0.8,
-    "alliance_eagerness": 0.6,
-    "emotional_reactivity": 0.5
+    "speechStyle": "喜欢用反问句，经常说'你想想'、'这不对吧'",
+    "suspicionSensitivity": 0.7,
+    "bluffTendency": 0.8,
+    "allianceEagerness": 0.6,
+    "emotionalReactivity": 0.5
   },
-  "voice": {
-    "voice_id": "female_young_energetic",
-    "speed": 1.1
-  }
+  "voiceId": "female_young_energetic"
 }
 ```
 
@@ -366,7 +364,7 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 | UI 框架 | **Jetpack Compose** | 声明式 UI，Material3 |
 | DI | **Hilt** | 依赖注入（EngineModule + AIModule + DataModule） |
 | 数据库 | **Room** | 配置、战绩、回放持久化 |
-| 导航 | **Navigation Compose** | 页面路由（11 个页面） |
+| 导航 | **Navigation Compose** | 页面路由（13 个页面） |
 | 状态管理 | **StateFlow** + **ViewModel** | 单向数据流（5 个 ViewModel） |
 | 网络 | **OkHttp** | 调用智谱 GLM-4.7 / 小米 MiMo TTS API |
 | 语音 | **SpeechRecognizer** + **MediaPlayer** | 语音输入 + TTS 播放 |
@@ -380,14 +378,13 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 | `engine` | Java | 状态机、规则引擎、投票系统、夜间处理、角色分配 |
 | `ai-service` | Java | LLM Client、TTS Client、PromptBuilder、AIDecisionEngine |
 | `data` | Java | Room 实体、DAO、数据库 |
-| `voice` | Kotlin | 语音模块（预留） |
+| `voice` | Kotlin | 语音模块（预留，TTSPlayer 实际在 app 模块） |
 | `personas` | assets | 12 种人设 JSON + Prompt 模板 MD |
 | `app` | Kotlin | UI 层（Compose Screen + ViewModel + DI） |
 | 数据库 | **Room (SQLite)** | 游戏存档、配置、回放 |
 | 语音输入 | Android SpeechRecognizer | 实时语音转文字 |
-| 语音播放 | ExoPlayer | 播放 AI 语音 |
-| 音频录制 | AudioRecord | 录制玩家语音 |
-| 序列化 | Gson / Kotlinx Serialization | JSON 处理 |
+| 语音播放 | MediaPlayer | 播放 AI 语音（TTSPlayer） |
+| 序列化 | Gson | JSON 处理 |
 | 依赖注入 | Hilt | 模块化管理 |
 
 #### Game Engine（Java 模块）
@@ -398,10 +395,8 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 | `GameStateMachine` | 游戏状态流转（夜晚→天亮→发言→投票→判定） |
 | `RuleEngine` | 规则判定（胜负、技能合法性、顺序） |
 | `VoteSystem` | 投票统计、平票处理 |
-| `AIDecisionEngine` | AI 夜间决策（刀人/查验/守护/救人/毒人） |
-| `AISpeechGenerator` | AI 发言文本生成（组装 prompt + 调用 LLM） |
-| `PromptBuilder` | Prompt 模板管理与组装 |
-| `ConversationMemory` | 对话历史管理与压缩 |
+| `NightActionHandler` | 夜间行动处理（刀人/查验/守护/救人/毒人） |
+| `GameEngine` | 门面类，封装所有引擎操作 |
 
 #### AI Service（网络层）
 
@@ -409,8 +404,9 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 |---|---|
 | `LLMClient` | 智谱 GLM-4.7 API 调用客户端（thinking + Bearer 认证） |
 | `TTSClient` | TTS API 调用（mimo-v2-tts） |
-| `ApiConfig` | API Key 和模型配置管理 |
-| `RequestQueue` | 请求队列管理（限流、重试） |
+| `ApiConfig` | API Key 和模型配置管理（可配置化，支持自定义模型ID和API地址） |
+| `PromptBuilder` | Prompt 模板管理与组装（从 assets 加载） |
+| `AIDecisionEngine` | AI 决策引擎（发言生成、夜间决策、投票决策） |
 
 ### 4.3 模块项目结构
 
@@ -420,8 +416,38 @@ werewolf-project/
 │   ├── src/main/java/
 │   │   └── com/werewolf/app/
 │   │       ├── ui/               # Compose UI 页面
+│   │       │   ├── screens/      # 各页面 Screen
+│   │       │   │   ├── game/     # 游戏内子页面（GameScreen、DaybreakOverlay、LastWordsOverlay、WitchPanel、GameOverScreen、GameBoardScreen、GameInputArea、WolfExplodeOverlay）
+│   │       │   │   └── ...       # HomeScreen、GameConfigScreen、BoardConfigScreen、RoleRevealScreen、SpectatorScreen、RoleGuideScreen、GameStatsScreen、ReplayScreen、PersonaEditorScreen、SettingsScreen、SplashScreen
+│   │       │   ├── components/   # 可复用组件（ActionModal、ChatMessage、GlassCard、PhaseHeader、PlayerAvatar、PlayerSelectionGrid、ToggleSwitch、VoteResultModal、WerewolfButton）
+│   │       │   ├── theme/        # 主题（Color、Shape、Type、WerewolfTheme）
+│   │       │   ├── MainActivity.kt
+│   │       │   ├── GameScreen.kt（旧，已迁移到 screens/game/）
+│   │       │   ├── GameConfigScreen.kt（旧）
+│   │       │   ├── HomeScreen.kt（旧）
+│   │       │   ├── SettingsScreen.kt（旧）
+│   │       │   ├── SettingsViewModel.kt
+│   │       │   ├── GameStatsScreen.kt（旧）
+│   │       │   ├── GameStatsViewModel.kt
+│   │       │   ├── ReplayScreen.kt（旧）
+│   │       │   ├── PersonaEditorScreen.kt（旧）
+│   │       │   ├── SpectatorScreen.kt（旧）
+│   │       │   ├── VoiceInput.kt
+│   │       │   ├── LLMGate.kt
+│   │       │   └── PhaseExt.kt
 │   │       ├── viewmodel/        # ViewModel 层
+│   │       │   ├── GameViewModel.kt
+│   │       │   ├── SpectatorViewModel.kt
+│   │       │   ├── GameRecorder.kt
+│   │       │   ├── GameRepository.kt
+│   │       │   ├── GameSaveManager.kt
+│   │       │   └── WolfChatViewModel.kt
+│   │       ├── service/          # 服务层
+│   │       │   └── TTSPlayer.kt
 │   │       ├── di/               # Hilt 依赖注入
+│   │       │   ├── AIModule.kt
+│   │       │   ├── DataModule.kt
+│   │       │   └── EngineModule.kt
 │   │       └── WerewolfApp.kt
 │   └── build.gradle.kts
 │
@@ -429,24 +455,20 @@ werewolf-project/
 │   ├── src/main/java/
 │   │   └── com/werewolf/engine/
 │   │       ├── model/            # 数据模型
-│   │       │   ├── Game.java
+│   │       │   ├── GameState.java
 │   │       │   ├── Player.java
-│   │       │   ├── Role.java
+│   │       │   ├── Role.java（含 WOLF_KING 狼王角色）
 │   │       │   ├── BoardConfig.java
 │   │       │   ├── AIPersona.java
-│   │       │   └── Speech.java
+│   │       │   ├── VoteRecord.java
+│   │       │   └── NightAction.java
 │   │       ├── core/             # 核心逻辑
 │   │       │   ├── GameStateMachine.java
 │   │       │   ├── RuleEngine.java
 │   │       │   ├── VoteSystem.java
-│   │       │   └── RoleAllocator.java
-│   │       ├── ai/               # AI 决策
-│   │       │   ├── AIDecisionEngine.java
-│   │       │   ├── AISpeechGenerator.java
-│   │       │   └── PromptBuilder.java
-│   │       └── memory/           # 对话记忆
-│   │           ├── ConversationMemory.java
-│   │           └── ConversationCompressor.java
+│   │       │   ├── RoleAllocator.java
+│   │       │   └── NightActionHandler.java
+│   │       └── GameEngine.java   # 门面类
 │   └── build.gradle.kts
 │
 ├── ai-service/                   # AI 网络服务层
@@ -454,37 +476,46 @@ werewolf-project/
 │   │   └── com/werewolf/ai/
 │   │       ├── LLMClient.java
 │   │       ├── TTSClient.java
-│   │       ├── ApiConfig.java
-│   │       └── RequestQueue.java
+│   │       ├── ApiConfig.java（可配置化）
+│   │       ├── PromptBuilder.java
+│   │       └── AIDecisionEngine.java
 │   └── build.gradle.kts
 │
 ├── data/                         # 数据层
 │   ├── src/main/java/
 │   │   └── com/werewolf/data/
 │   │       ├── db/               # Room 数据库
-│   │       ├── repository/       # 仓库层
+│   │       │   ├── WerewolfDatabase.java（version 2）
+│   │       │   └── GameDao.java
 │   │       └── entity/           # 实体类
+│   │           ├── GameSessionEntity.java（含 gameMode 字段）
+│   │           ├── GamePlayerEntity.java
+│   │           ├── NightActionEntity.java
+│   │           ├── SpeechRecordEntity.java
+│   │           ├── VoteRecordEntity.java
+│   │           ├── WolfChatEntity.java
+│   │           ├── PoliceBadgeEntity.java
+│   │           └── UserConfigEntity.java
 │   └── build.gradle.kts
 │
-├── voice/                        # 语音模块
+├── voice/                        # 语音模块（预留）
 │   ├── src/main/java/
 │   │   └── com/werewolf/voice/
-│   │       ├── SpeechToText.java  # 语音识别
-│   │       ├── TextToSpeech.java  # 语音合成播放
-│   │       └── AudioRecorder.java # 录音
 │   └── build.gradle.kts
 │
 ├── personas/                     # AI 人设资源
 │   └── src/main/assets/
 │       ├── personas/             # 12 个 JSON 人设文件
 │       │   ├── xiaohu.json
-│   │   │   ├── laoshi.json
-│   │   │   └── ...
-│       └── prompt_templates/     # Prompt 模板
+│       │   ├── laoshi.json
+│       │   └── ...
+│       └── prompts/              # Prompt 模板（6 个）
 │           ├── speech_generation.md
 │           ├── night_wolf.md
 │           ├── night_seer.md
-│           └── ...
+│           ├── night_witch.md
+│           ├── night_guard.md
+│           └── police_election.md
 │
 └── settings.gradle.kts
 ```
@@ -493,42 +524,53 @@ werewolf-project/
 
 ## 5. 界面设计
 
-### 5.1 页面结构（已实现）
+### 5.1 页面结构
 
 ```
-首页 HomeScreen
-├── 🎮 开始游戏 → GameConfigScreen → GameScreen
-├── 👁️ 观战模式 → SpectatorConfigScreen → SpectatorScreen
-├── 📖 角色 → RoleGuideScreen
-├── 📊 战绩 → GameStatsScreen
-├── 🎭 人设 → PersonaEditorScreen
-└── ⚙️ 设置 → SettingsScreen
+SplashScreen
+└── HomeScreen
+    ├── 🎮 开始游戏 → GameConfigScreen → BoardConfigScreen → RoleRevealScreen → GameScreen
+    ├── 👁️ 观战模式 → GameConfigScreen(isSpectator=true) → SpectatorScreen
+    ├── 📖 角色 → RoleGuideScreen
+    ├── 📊 战绩 → GameStatsScreen
+    ├── 🎭 人设 → PersonaEditorScreen
+    └── ⚙️ 设置 → SettingsScreen
+
+GameScreen 内嵌：
+├── GameBoardScreen（主游戏面板）
+├── DaybreakOverlay（天亮公告）
+├── LastWordsOverlay（遗言阶段）
+├── WitchPanel（女巫操作面板）
+├── GameOverScreen（游戏结束）
+├── GameInputArea（输入区域）
+└── WolfExplodeOverlay（狼人自爆）
 ```
 
 ### 5.2 已实现页面清单
 
 | 页面 | 文件 | 功能 |
 |---|---|---|
-| HomeScreen | `HomeScreen.kt` | 首页导航（开始/观战/角色/战绩/人设/设置） |
-| GameConfigScreen | `GameConfigScreen.kt` | 选人数 + 守卫/白痴 + LLM 准入检查 |
-| GameScreen | `GameScreen.kt` | 主游戏界面（消息流 + 输入 + 阶段指示 + 存档 + 语音输入） |
-| SpectatorConfigScreen | `SpectatorScreen.kt` | 观战配置（人数 + 守卫/白痴 + LLM 准入检查） |
-| SpectatorScreen | `SpectatorScreen.kt` | 观战模式（消息流 + 速度控制 0.5x~5x） |
-| RoleGuideScreen | `RoleGuideScreen.kt` | 7 角色技能 + 攻略 Tips |
-| GameStatsScreen | `GameStatsScreen.kt` | 战绩总览 + 按角色统计 + 历史对局（Room 数据） |
-| ReplayScreen | `ReplayScreen.kt` | 对局回放（从 Room 读取真实夜晚/发言/投票记录） |
-| PersonaEditorScreen | `PersonaEditorScreen.kt` | 12 人设编辑（名字/性格/风格/数值滑块 → SharedPreferences） |
-| SettingsScreen | `SettingsScreen.kt` | LLM Key + TTS Key 分开配置 + 独立测试连接 + Room 持久化 |
+| SplashScreen | `screens/SplashScreen.kt` | 启动页 |
+| HomeScreen | `screens/HomeScreen.kt` | 首页导航（开始/观战/角色/战绩/人设/设置） |
+| GameConfigScreen | `screens/GameConfigScreen.kt` | 选人数 + 守卫/白痴 |
+| BoardConfigScreen | `screens/BoardConfigScreen.kt` | 选择座位号 |
+| RoleRevealScreen | `screens/RoleRevealScreen.kt` | 角色 reveal 动画 |
+| GameScreen | `screens/game/GameScreen.kt` | 主游戏界面（路由到各子页面） |
+| SpectatorScreen | `screens/SpectatorScreen.kt` | 观战模式（消息流 + 速度控制 0.5x~5x） |
+| RoleGuideScreen | `screens/RoleGuideScreen.kt` | 8 角色技能 + 攻略 Tips |
+| GameStatsScreen | `screens/GameStatsScreen.kt` | 战绩总览 + 按角色统计 + 历史对局（分真人/观战模式 Tab） |
+| ReplayScreen | `screens/ReplayScreen.kt` | 对局回放（从 Room 读取真实夜晚/发言/投票记录） |
+| PersonaEditorScreen | `screens/PersonaEditorScreen.kt` | 12 人设编辑（名字/性格/风格/数值滑块 → SharedPreferences） |
+| SettingsScreen | `screens/SettingsScreen.kt` | LLM Key + TTS Key 分开配置 + 独立测试连接 + 高级设置（模型ID/API地址可配置）+ Room 持久化 |
 
 ### 5.3 ViewModel 清单
 
 | ViewModel | 注入依赖 | 职责 |
 |---|---|---|
-| GameViewModel | Context, Engine, AI, TTS, Recorder, DAO, SaveManager | 主游戏流程控制 |
-| SpectatorViewModel | Engine, AI, TTS | 全 AI 观战流程 |
-| GameStatsViewModel | GameRepository | 战绩查询（Room） |
-| ReplayViewModel | GameDao | 回放数据加载（Room） |
-| SettingsViewModel | ApiConfig, LLMClient, TTSClient, GameDao | 配置读写 + LLM/TTS 测试 |
+| GameViewModel | Context, Engine, AI, TTS, Recorder, DAO, SaveManager, Repository | 主游戏流程控制（含 PK 流程、狼王带走、警长竞选） |
+| SpectatorViewModel | Engine, AI, TTS, Recorder, DAO, Repository | 全 AI 观战流程 |
+| GameStatsViewModel | GameRepository | 战绩查询（分 human/spectator 模式） |
+| SettingsViewModel | ApiConfig, LLMClient, TTSClient, GameDao | 配置读写 + LLM/TTS 测试 + 测试状态持久化 |
 
 ### 5.4 LLM/TTS 准入逻辑
 
@@ -543,213 +585,29 @@ apiConfig.isReady()
   false → 弹窗显示具体未通过模块 → 「去设置」
 ```
 
-### 5.2 游戏配置页
-
-```
-┌─────────────────────────────────────┐
-│ ← 返回        新建游戏                │
-├─────────────────────────────────────┤
-│                                     │
-│ 玩家人数                             │
-│ ┌──┐ ┌──┐ ┌──┐ ┌──┐               │
-│ │6 │ │9 │ │10│ │12│               │
-│ └──┘ └──┘ └──┘ └──┘               │
-│  ↑ 选中                              │
-│                                     │
-│ 当前板型：6人局                       │
-│ 2狼 1预言家 1女巫 1猎人 1平民        │
-│                                     │
-│ 你的角色                             │
-│ ┌─────────────────────────┐        │
-│ │ 🎲 随机分配              │        │
-│ └─────────────────────────┘        │
-│                                     │
-│ AI 人设分配                          │
-│ ┌─────────────────────────┐        │
-│ │ 🎲 随机  /  ✏️ 自选       │        │
-│ └─────────────────────────┘        │
-│                                     │
-│      [ 🐺 开始游戏 ]                 │
-└─────────────────────────────────────┘
-```
-
-### 5.3 游戏主界面（6人局）
-
-```
-┌─────────────────────────────────────┐
-│ 🐺 第3轮 · 白天 · 自由发言          │
-│ 存活：4人   出局：2人                │
-├─────────────────────────────────────┤
-│                                     │
-│  ┌───┐  ┌───┐  ┌───┐  ┌───┐      │
-│  │ 🦊 │  │ 🐻 │  │ 🐰 │  │ 👤 │      │
-│  │ 小狐│  │ 老实│  │ 小兔│  │ 你  │      │
-│  │ ✅ │  │ ✅ │  │ ⚰️ │  │ ✅ │      │
-│  └───┘  └───┘  └───┘  └───┘      │
-│                                     │
-├─────────────────────────────────────┤
-│                                     │
-│ 💬 发言记录                          │
-│ ┌─────────────────────────────────┐ │
-│ │ 🦊 小狐狸说：                    │ │
-│ │ "我觉得小猫很可疑，她上一轮..."  │ │
-│ │ 🎙️ ▶ 0:15          [00:45]     │ │
-│ ├─────────────────────────────────┤ │
-│ │ 🐻 老实人说：                    │ │
-│ │ "我同意小狐狸的分析，数据上..."  │ │
-│ │ 🎙️ ▶ 0:22          [01:10]     │ │
-│ ├─────────────────────────────────┤ │
-│ │ 🐰 小白兔说：                    │ │
-│ │ "呜呜，我觉得大家都好可疑..."    │ │
-│ │ 🎙️ ▶ 0:18          [01:35]     │ │
-│ ├─────────────────────────────────┤ │
-│ │ 👤 轮到你发言了！                │ │
-│ │                                 │ │
-│ └─────────────────────────────────┘ │
-│                                     │
-├─────────────────────────────────────┤
-│                                     │
-│  ┌───────────────────────────────┐  │
-│  │     🎤 按住说话                │  │
-│  └───────────────────────────────┘  │
-│                                     │
-│  ┌────────────────┐ ┌───────────┐  │
-│  │  ⌨️ 切换文字输入 │ │  ⏭️ 跳过  │  │
-│  └────────────────┘ └───────────┘  │
-│                                     │
-└─────────────────────────────────────┘
-```
-
-### 5.4 投票界面
-
-```
-┌─────────────────────────────────────┐
-│ ⚖️ 投票 · 选出你认为的狼人           │
-├─────────────────────────────────────┤
-│                                     │
-│  ┌─────────┐  ┌─────────┐         │
-│  │  🦊     │  │  🐻     │         │
-│  │  小狐狸  │  │  老实人  │         │
-│  │ 当前: 1票│  │ 当前: 0票│         │
-│  │ [投TA]  │  │ [投TA]  │         │
-│  └─────────┘  └─────────┘         │
-│                                     │
-│  ┌─────────┐                        │
-│  │  🚫     │                        │
-│  │  弃权    │                        │
-│  │ [投TA]  │                        │
-│  └─────────┘                        │
-│                                     │
-│ ⏳ 倒计时: 00:30                    │
-│                                     │
-└─────────────────────────────────────┘
-```
-
-### 5.5 设置界面
-
-```
-┌─────────────────────────────────────┐
-│ ← 返回        ⚙️ 设置               │
-├─────────────────────────────────────┤
-│                                     │
-│ 🤖 AI 模型配置                       │
-│                                     │
-│ LLM 模型                            │
-│ ┌─────────────────────────────────┐ │
-│ │ 模型 ID                         │ │
-│ 🤖 大模型（LLM）— 必填               │
-│ 模型：glm-4.7（智谱 AI）              │
-│ ┌─────────────────────────────────┐ │
-│ │ 智谱 API Key                    │ │
-│ │ ••••••••••••••••                │ │
-│ └─────────────────────────────────┘ │
-│ [ 🔗 测试 LLM 连接 ]                │
-│                                     │
-│ 🔊 语音合成（TTS）— 可选             │
-│ 模型：mimo-v2-tts（小米 Mimo）       │
-│ ┌─────────────────────────────────┐ │
-│ │ 小米 Mimo API Key               │ │
-│ │ ••••••••••••••••                │ │
-│ └─────────────────────────────────┘ │
-│ [ 🔊 测试 TTS 连接 ]                │
-│                                     │
-│ [ 💾 保存配置 ]                      │
-│                                     │
-│ ───────────────────────             │
-│                                     │
-│ 🎮 游戏设置                          │
-│                                     │
-│ AI 发言速度    ████████░░ 快        │
-│ 超时自动投票    ✅ 开启              │
-│ 狼人私聊可见    ❌ 关闭              │
-│ 回放保存       ✅ 开启              │
-│ 语音模式       ✅ 语音+文字         │
-│                                     │
-│ ───────────────────────             │
-│                                     │
-│ 📱 关于                              │
-│ 版本: 1.0.0                         │
-│                                     │
-└─────────────────────────────────────┘
-```
-
 ---
 
 ## 6. LLM 调用设计
 
 ### 6.1 AI 发言 Prompt
 
-```markdown
-# System Prompt
-你是狼人杀游戏中的一名玩家，名叫「{name}」。
-你的性格：{personality}
-你的发言风格：{speech_style}
-
-## 你的身份
-- 角色：{role}
-- 阵营：{camp}
-- {role_instructions}
-
-## 当前游戏状态
-- 板型：{board_config}
-- 存活玩家：{alive_players}
-- 已出局：{dead_players}
-- 阶段：{phase}
-- 轮次：第{round}轮
-
-## 历史发言（按时间顺序）
-{conversation_history}
-
-## 你的秘密信息
-{secret_info}
-
-## 规则
-- 发言长度：{min_words}-{max_words} 字
-- 不要暴露你是 AI
-- 保持角色一致性
-- {role_specific_rules}
-
-现在轮到你发言：
-```
+Prompt 模板从 `personas/src/main/assets/prompts/speech_generation.md` 加载，使用 `{{variable}}` 格式替换变量。
 
 ### 6.2 AI 夜间决策 Prompt
 
-```markdown
-你是狼人杀中的「{role}」，名叫「{name}」。
+模板文件：
+- `night_wolf.md` — 狼人夜间决策
+- `night_seer.md` — 预言家查验决策
+- `night_witch.md` — 女巫救人/毒人决策
+- `night_guard.md` — 守卫守护决策
+- `police_election.md` — 警长竞选决策
 
-## 当前状态
-{game_state}
-
-## 你的秘密
-{secret_info}
-
-## 任务
-{night_task}
-
-请输出你的决策（JSON 格式）：
+AI 输出 JSON 格式：
+```json
 {
-  "target": "玩家ID",
-  "reason": "简短理由"
+  "target": 玩家编号,
+  "reason": "简短理由",
+  "action": "可选动作标识"
 }
 ```
 
@@ -768,7 +626,7 @@ apiConfig.isReady()
 ```
 用户配置 (Settings)
   │
-  │  model_id: "glm-5-flash"
+  │  model_id: "glm-4.7"
   │  api_url:  "https://open.bigmodel.cn/api/paas/v4/chat/completions"
   │  api_key:  "xxxxxxxx"
   │
@@ -782,6 +640,8 @@ apiConfig.isReady()
 │  3. 组装请求体            │
 │     model: {model_id}    │
 │     messages: [...]      │
+│     max_tokens: 2048     │
+│     temperature: 0.8     │
 │  4. 发送 HTTPS 请求      │
 │  5. 解析响应              │
 │  6. 返回发言文本          │
@@ -809,6 +669,7 @@ CREATE TABLE game_session (
     board_config    TEXT NOT NULL,       -- JSON: 完整板型配置
     human_player_id INTEGER NOT NULL,    -- 真人玩家编号
     human_role      TEXT NOT NULL,
+    game_mode       TEXT,                -- 'human' / 'spectator'
     status          TEXT DEFAULT 'playing', -- 'playing' / 'finished'
     winner_camp     TEXT,                -- 'good' / 'wolf' / NULL
     rounds_played   INTEGER DEFAULT 0,
@@ -828,7 +689,7 @@ CREATE TABLE game_player (
     persona_id      TEXT,                 -- AI 人设 ID，人类为 NULL
     is_alive        INTEGER DEFAULT 1,
     died_round      INTEGER,
-    died_reason     TEXT,                 -- 'killed' / 'voted' / 'poisoned' / 'shot'
+    died_reason     TEXT,                 -- 'killed' / 'voted' / 'poisoned' / 'shot' / 'exploded' / 'alphaKilled'
     FOREIGN KEY (game_id) REFERENCES game_session(id)
 );
 
@@ -899,16 +760,6 @@ CREATE TABLE police_badge_log (
     created_at      INTEGER NOT NULL,
     FOREIGN KEY (game_id) REFERENCES game_session(id)
 );
-
--- AI 人设（支持用户自定义）
-CREATE TABLE ai_persona (
-    id              TEXT PRIMARY KEY,
-    name            TEXT NOT NULL,
-    emoji           TEXT NOT NULL,
-    personality     TEXT NOT NULL,       -- JSON
-    voice_id        TEXT,
-    is_custom       INTEGER DEFAULT 0
-);
 ```
 
 ---
@@ -919,9 +770,9 @@ CREATE TABLE ai_persona (
 
 ```
 1. 选择板型 → 6/9/10/12 人
-2. 选择真人角色 → 随机 / 自选
-3. 分配 AI 人设 → 随机 / 自选（确保不重复）
-4. 分配角色 → 随机洗牌
+2. 选择座位号 → BoardConfigScreen
+3. 角色 reveal → RoleRevealScreen
+4. 分配 AI 人设 → 随机 / 自选（确保不重复）
 5. 初始化 GameState
 6. [仅 12 人局] 进入首日警长竞选
    - 所有玩家可参与竞选
@@ -964,7 +815,7 @@ CREATE TABLE ai_persona (
 ### 8.2a 死亡处理与警徽（12 人局）
 
 ```
-玩家死亡（被刀/被票/被毒/被开枪）
+玩家死亡（被刀/被票/被毒/被开枪/狼王带走）
   │
   ├─ 遗言阶段
   │    出局者发表遗言（语音/文字）
@@ -973,6 +824,10 @@ CREATE TABLE ai_persona (
   │    如果死者是猎人且非被毒杀
   │    → 猎人选择带走一人
   │    → 被带走者也进入遗言 + 警徽处理
+  │
+  ├─ 狼王带走判定
+  │    如果死者是狼王且被投票出局
+  │    → 狼王选择带走一人
   │
   └─ 警徽处理（仅 12 人局且死者持有警徽）
        ├─ 移交警徽 → 选择一名存活玩家继承
@@ -1085,7 +940,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - [x] 设置页面：LLM Key + TTS Key 分开配置 + 独立测试连接 + Room 持久化 + 准入检查
 - [x] 游戏主界面：Compose + GameViewModel + StateFlow + Hilt DI
 - [x] 6 人局全流程：夜晚→天亮→发言→投票→胜负
-- [x] 12 个预置人设 JSON + 12 种 Prompt 模板
+- [x] 12 个预置人设 JSON + 6 种 Prompt 模板
 - [x] LLM 调用链异常安全：catch Exception + 降级发言
 
 ### Phase 2 — 完善体验 ✅
@@ -1093,7 +948,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - [x] 支持 6 / 9 / 10 / 12 人局
 - [x] 12 人局守卫/白痴选择
 - [x] 角色图鉴 + 战绩统计 + 对局回放（Room）
-- [x] 全角色引擎实现：守卫/白痴/猎人/警长
+- [x] 全角色引擎实现：守卫/白痴/猎人/警长/狼王
 - [x] 狼人夜间私聊 + 全 AI 观战模式
 - [x] 警长竞选 + PK 流程
 
@@ -1106,7 +961,27 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - [x] 应用图标 + LLM/TTS 准入检查
 - [ ] 签名打包发布
 
-### Bug 修复记录（12 个）
+### v1.0.1 更新（2026-03-29）
+
+- [x] PK 发言范围修复：PK 发言改为只有平票候选人发言
+- [x] PK 投票流程实现：PK 发言后非 PK 玩家投票淘汰 PK 候选人
+- [x] 观战模式 PK 流程完整实现
+- [x] 发言高亮 UI：发言者显示编号前缀标记
+- [x] 观战模式对局记录自动保存
+- [x] LLM 连接重写：对标智谱 GLM-4.7 官方测试案例
+- [x] TTS 连接重写：对标小米 MiMo 官方测试案例，voice 强制 `mimo_default`
+- [x] API 配置可配置化：模型 ID 和 API 地址支持在设置页高级面板中修改
+- [x] 战绩统计分模式：战绩页新增真人模式 / 观战模式 Tab 切换
+- [x] Room 数据库迁移：version 1→2，新增 gameMode 列
+- [x] PromptBuilder 移除 {var} 格式，仅保留 {{var}} 避免与 JSON 冲突
+- [x] GameState 新增 pkCandidates 字段
+
+### v1.0.2 更新（2026-03-29）
+
+- [x] 模型测试状态持久化：LLM/TTS 测试通过状态保存到 Room，重启 App 后不再需要重新测试
+- [x] HomeScreen hasSave 检查：改用 SharedPreferences 检查存档
+
+### Bug 修复记录（12 个 + 代码审查 18 个）
 
 | # | 问题 | 修复 |
 |---|---|---|
@@ -1122,6 +997,20 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 | 10 | 观战女巫闪退 | try-catch + LLM 决策 |
 | 11 | 人设编辑不持久化 | SharedPreferences JSON |
 | 12 | 设置按钮样式不统一 | Button 高度48dp 统一 |
+| 13 | LLMClient max_tokens 硬编码 65536 | 改用 config.getMaxTokens()，默认值 2048 |
+| 14 | LLMClient temperature 硬编码 1.0 | 改用 config.getTemperature()，添加 do_sample:true |
+| 15 | TTSPlayer.prepare() 阻塞主线程 | 改用 prepareAsync() + setOnPreparedListener |
+| 16 | TTSPlayer 临时文件未清理 | 添加 setOnErrorListener 清理 |
+| 17 | handleDaySpeech() 和 onHumanSpeech() AI 发言逻辑重复 | 抽取 generateAISpeech(player) 公共方法 |
+| 18 | handlePKVoting() 从未真正实现 PK 投票 | 实现完整 PK 投票流程 |
+| 19 | handlePoliceElection() 真人投票是假投票 | 改为随机投票 + 提示消息 |
+| 20 | chatAsync() 缺少 API Key/URL 校验 | 添加与 chat() 一致的前置校验 |
+| 21 | TTSClient.synthesizeAsync() 同样缺少校验 | 添加前置校验 |
+| 22 | PromptBuilder.render() {var} 格式会误匹配 JSON | 移除 {var} 格式，仅保留 {{var}} |
+| 23 | HomeScreen hasSave 始终返回 false | 改用 SharedPreferences 检查 |
+| 24 | LLMClient 代码重复 | 抽取 validateEndpoint/buildRequestBody/parseResponse |
+| 25 | TTSClient 代码重复 | 抽取 validateEndpoint/buildRequestBody/parseResponse |
+| 26 | ApiConfig 硬编码配置缺少灵活性 | 改为可配置字段 + 设置页高级面板 |
 
 ### 已知局限（后续迭代）
 
@@ -1149,16 +1038,17 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 
 ---
 
-## 12. 设计自查（v1.1）
+## 12. 设计自查（v1.2.2）
 
 ### ✅ 游戏规则 — 全部实现
 
 - **板型**：6/9/10/12 人局全部支持，守卫/白痴选择
 - **女巫**：每晚一瓶药 + 12人首夜不可自救 ✅
-- **猎人/守卫/白痴**：全部引擎层实现 ✅
+- **猎人/守卫/白痴/狼王**：全部引擎层实现 ✅
 - **夜间顺序**：守卫→狼人→预言家→女巫 ✅
 - **投票+PK**：投票统计+平票PK+仍平票无人出局 ✅
 - **警长**：12人首日竞选+1.5票+移交警徽 ✅
+- **狼王**：12人局选守卫时出现，被票可带走一人 ✅
 
 ### ✅ AI 系统 — 全部实现 + 异常安全
 
@@ -1171,20 +1061,23 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 
 - **LLM 配置**：智谱 GLM-4.7 Key + 测试连接 ✅
 - **TTS 配置**：小米 MiMo Key + 测试连接（填了Key才显示） ✅
+- **高级设置**：模型ID、API 地址可配置 + 恢复默认按钮 ✅
 - **准入逻辑**：LLM 必须测试通过 + TTS 填了Key必须测试通过 ✅
 - **Room 持久化**：配置/战绩/回放 全部 ✅
+- **测试状态持久化**：重启后保留测试通过状态 ✅
 
 ### ✅ 数据持久化 — 全部实现
 
 - **配置**：Room user_config ✅
-- **战绩**：Room game_session ✅
+- **战绩**：Room game_session（含 gameMode 分模式） ✅
 - **回放**：Room night_action / speech_record / vote_record ✅
 - **人设**：SharedPreferences JSON ✅
 
 ### ✅ 语音 — 全部实现
 
-- **TTS 播报**：TTSPlayer + MediaPlayer ✅
+- **TTS 播报**：TTSPlayer + MediaPlayer（prepareAsync） ✅
 - **语音输入**：SpeechRecognizer + 🎤 ✅
+- **TTS 错误处理**：setOnErrorListener + 临时文件清理 ✅
 
 ### ⚠️ 已知局限
 
@@ -1195,7 +1088,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 
 ---
 
-*方案 v1.1 · 小虾 🦐 · 2026-03-27*
+*方案 v1.2.2 · 小虾 🦐 · 2026-05-07*
 
 ---
 
@@ -1207,7 +1100,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - 重大功能变更或架构调整时次版本 +0.1.0
 - 版本号同时更新两处：
   1. `app/build.gradle.kts` 中的 `versionName`
-  2. `design.md` 第 691 行的版本号
+  2. `design.md` 头部的版本号
 
 ### 更新日志
 - 所有 bug 修复和功能更新记录在 `CHANGELOG.md`（项目根目录）

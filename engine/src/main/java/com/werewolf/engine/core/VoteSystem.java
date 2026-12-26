@@ -15,6 +15,9 @@ import java.util.Map;
  */
 public class VoteSystem {
 
+    /** 警长投票权重 */
+    public static final double POLICE_CHIEF_VOTE_WEIGHT = 1.5;
+
     /**
      * 投票结果
      */
@@ -65,6 +68,12 @@ public class VoteSystem {
                 continue;
             }
 
+            // 白痴翻牌后不能投票，跳过其投票
+            Player voter = findVoterByIndex(alivePlayers, vote.getVoterIndex());
+            if (voter != null && voter.isIdiotRevealed()) {
+                continue;
+            }
+
             Player target = playerMap.get(targetIdx);
             if (target == null) {
                 continue;
@@ -72,7 +81,7 @@ public class VoteSystem {
 
             // 警长票权值为 1.5
             double weight = (policeChief != null && policeChief.getPlayerIndex() == vote.getVoterIndex())
-                    ? 1.5 : 1.0;
+                    ? POLICE_CHIEF_VOTE_WEIGHT : 1.0;
             voteCount.merge(target, weight, Double::sum);
         }
 
@@ -113,9 +122,10 @@ public class VoteSystem {
      * @param pkVotes     PK 投票记录
      * @param pkCandidates PK 候选人列表
      * @param policeChief 警长玩家（可为 null）
+     * @param alivePlayers 存活玩家列表（用于检查白痴翻牌）
      * @return PK 投票结果
      */
-    public VoteResult tallyPKVotes(List<VoteRecord> pkVotes, List<Player> pkCandidates, Player policeChief) {
+    public VoteResult tallyPKVotes(List<VoteRecord> pkVotes, List<Player> pkCandidates, Player policeChief, List<Player> alivePlayers) {
         if (pkVotes == null || pkVotes.isEmpty()) {
             return new VoteResult(new HashMap<>(), new ArrayList<>(), false);
         }
@@ -129,15 +139,20 @@ public class VoteSystem {
                 continue;
             }
 
+            // 白痴翻牌后不能投票，跳过其投票
+            Player voter = findVoterByIndex(alivePlayers, vote.getVoterIndex());
+            if (voter != null && voter.isIdiotRevealed()) {
+                continue;
+            }
+
             // PK 投票只能投 PK 候选人
             Player target = candidateMap.get(targetIdx);
             if (target == null) {
-                // 不是 PK 候选人，无效票
                 continue;
             }
 
             double weight = (policeChief != null && policeChief.getPlayerIndex() == vote.getVoterIndex())
-                    ? 1.5 : 1.0;
+                    ? POLICE_CHIEF_VOTE_WEIGHT : 1.0;
             voteCount.merge(target, weight, Double::sum);
         }
 
@@ -174,5 +189,15 @@ public class VoteSystem {
             }
         }
         return map;
+    }
+
+    private Player findVoterByIndex(List<Player> players, int voterIndex) {
+        if (players == null) return null;
+        for (Player p : players) {
+            if (p.getPlayerIndex() == voterIndex) {
+                return p;
+            }
+        }
+        return null;
     }
 }

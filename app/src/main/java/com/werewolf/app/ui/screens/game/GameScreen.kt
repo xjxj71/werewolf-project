@@ -1,0 +1,133 @@
+package com.werewolf.app.ui.screens.game
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.werewolf.app.viewmodel.GameUiState
+import com.werewolf.app.viewmodel.GameViewModel
+import com.werewolf.engine.model.GameState
+
+@Composable
+fun GameScreen(
+    boardSize: Int = 6,
+    hasGuard: Boolean = true,
+    humanSeatIndex: Int = 1,
+    humanRoleName: String = "VILLAGER",
+    isContinue: Boolean = false,
+    spectatorPerspective: String = "civilian",
+    viewModel: GameViewModel = hiltViewModel(),
+    onBackToMenu: () -> Unit,
+    onPlayAgain: (Int) -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+
+    // 游戏启动：Idle/Configuring 状态时开始游戏
+    if (uiState is GameUiState.Idle || uiState is GameUiState.Configuring) {
+        LaunchedEffect(Unit) {
+            if (isContinue) {
+                // 读档失败（存档损坏/为空）时不要在加载圈里卡死，直接回首页
+                if (!viewModel.continueGame()) {
+                    onBackToMenu()
+                }
+            } else {
+                viewModel.startGame(boardSize, hasGuard, humanSeatIndex, humanRoleName, spectatorPerspective)
+            }
+        }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    val isNightPhase = when (val state = uiState) {
+        is GameUiState.Playing -> state.phase in listOf(
+            GameState.Phase.WOLF_NIGHT,
+            GameState.Phase.GUARD_NIGHT,
+            GameState.Phase.SEER_NIGHT,
+            GameState.Phase.WITCH_NIGHT
+        )
+        else -> false
+    }
+
+    val bgColor by animateColorAsState(
+        targetValue = if (isNightPhase) Color(0xFF0D1B2A) else MaterialTheme.colorScheme.background,
+        animationSpec = tween(600),
+        label = "gameBg"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+    ) {
+        when (val state = uiState) {
+            is GameUiState.Playing -> {
+                GameBoardContent(
+                    state = state,
+                    isNightPhase = isNightPhase,
+                    onPlayerAction = { target ->
+                        when (state.phase) {
+                            GameState.Phase.WOLF_NIGHT -> viewModel.onHumanWolfKill(target)
+                            GameState.Phase.GUARD_NIGHT -> viewModel.onHumanGuardProtect(target)
+                            GameState.Phase.SEER_NIGHT -> viewModel.onHumanSeerCheck(target)
+                            GameState.Phase.WITCH_NIGHT -> {
+                                if (target == -2) viewModel.onHumanWitchSave(state.nightTarget ?: 0)
+                                else viewModel.onHumanWitchPoison(target)
+                            }
+                            else -> {}
+                        }
+                    },
+                    onSkipAction = { viewModel.onHumanWitchSkip() },
+                    onSendMessage = { msg ->
+                        when (val s = uiState) {
+                            is GameUiState.Playing -> {
+                                when (s.phase) {
+                                    // 死亡遗言
+                                    GameState.Phase.LAST_WORDS -> viewModel.onHumanLastWords(msg)
+                                    // PK 发言有独立的续流逻辑，不能走普通白天发言
+                                    GameState.Phase.PK_SPEECH -> viewModel.onHumanPKSpeech(msg)
+                                    else -> viewModel.onHumanSpeech(msg)
+                                }
+                            }
+                            else -> {}
+                        }
+                    },
+                    onVote = { target -> viewModel.submitVote(target) },
+                    onElectionVote = { target -> viewModel.submitElectionVote(target) },
+                    onHunterShoot = { target -> viewModel.onHumanHunterShoot(target) },
+                    onWolfKingTake = { target -> viewModel.onHumanWolfKingTake(target) },
+                    onSpeechOrderSelect = { start -> viewModel.onHumanSpeechOrderSelect(start) },
+                    onBadgeAction = { target -> viewModel.onHumanPoliceBadge(target) },
+                    onBgmVolumeChange = { v -> viewModel.setBgmVolume(v) },
+                    onVoiceVolumeChange = { v -> viewModel.setVoiceVolume(v) },
+                    onSkipSpeech = { viewModel.skipCurrentSpeech() },
+                    onSpeedChange = { sp -> viewModel.setPlaybackSpeed(sp) }
+                )
+            }
+            is GameUiState.GameOver -> {
+                GameOverScreen(
+                    winner = state.winner,
+                    players = state.players,
+                    humanRole = state.humanRole,
+                    rounds = state.rounds,
+                    durationMs = state.durationMs,
+                    onBackToMenu = onBackToMenu,
+                    onPlayAgain = { onPlayAgain(viewModel.getLastBoardSize()) }
+                )
+            }
+            else -> {}
+        }
+    }
+}

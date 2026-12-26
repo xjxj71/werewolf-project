@@ -6,6 +6,7 @@ package com.werewolf.engine.model;
 public enum Role {
 
     WEREWOLF("wolf", "狼人", "夜晚可以击杀一名玩家", "🐺"),
+    WOLF_KING("wolf", "狼王", "被投票出局时可带走一名玩家，狼人阵营特殊角色", "👑"),
     SEER("good", "预言家", "每晚可以查验一名玩家的身份（好人/狼人）", "🔮"),
     WITCH("good", "女巫", "拥有一瓶解药和一瓶毒药，各只能使用一次", "🧪"),
     HUNTER("good", "猎人", "死亡时可以开枪带走一名玩家（被毒杀除外）", "🔫"),

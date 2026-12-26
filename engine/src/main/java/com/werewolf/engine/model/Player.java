@@ -38,10 +38,20 @@ public class Player {
     /** 是否持有警徽 */
     private boolean hasPoliceBadge;
 
+    /** 狼王是否已经带走一名玩家 */
+    private boolean wolfKingTookSomeone = false;
+
+    /** 白痴是否已经翻牌（翻牌后失去投票权） */
+    private boolean idiotRevealed = false;
+    /** 猎人是否已经开过枪 */
+    private boolean hunterShot = false;
+
     public Player() {
         this.isAlive = true;
         this.isPolice = false;
         this.hasPoliceBadge = false;
+        this.wolfKingTookSomeone = false;
+        this.idiotRevealed = false;
     }
 
     public Player(int playerIndex, boolean isHuman, Role role, String personaId) {
@@ -53,6 +63,8 @@ public class Player {
         this.isAlive = true;
         this.isPolice = false;
         this.hasPoliceBadge = false;
+        this.wolfKingTookSomeone = false;
+        this.idiotRevealed = false;
     }
 
     // ========== Getters & Setters ==========
@@ -135,5 +147,40 @@ public class Player {
 
     public void setHasPoliceBadge(boolean hasPoliceBadge) {
         this.hasPoliceBadge = hasPoliceBadge;
+    }
+
+    public boolean isWolfKingTookSomeone() {
+        return wolfKingTookSomeone;
+    }
+
+    public void setWolfKingTookSomeone(boolean wolfKingTookSomeone) {
+        this.wolfKingTookSomeone = wolfKingTookSomeone;
+    }
+
+    public boolean isIdiotRevealed() {
+        return idiotRevealed;
+    }
+
+    public void setIdiotRevealed(boolean idiotRevealed) {
+        this.idiotRevealed = idiotRevealed;
+    }
+
+    /**
+     * 判断该玩家是否可以投票
+     * 白痴翻牌后失去投票权
+     */
+    public boolean canVote() {
+        if (!isAlive) return false;
+        if (idiotRevealed) return false;
+        return true;
+    }
+
+    /** 猎人是否已经开过枪（防止被射杀/被带走后二次触发） */
+    public boolean isHunterShot() {
+        return hunterShot;
+    }
+
+    public void setHunterShot(boolean hunterShot) {
+        this.hunterShot = hunterShot;
     }
 }

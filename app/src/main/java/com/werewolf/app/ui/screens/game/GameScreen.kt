@@ -89,7 +89,12 @@ fun GameScreen(
                             else -> {}
                         }
                     },
-                    onSkipAction = { viewModel.onHumanWitchSkip() },
+                    onSkipAction = {
+                        when (state.phase) {
+                            GameState.Phase.GUARD_NIGHT -> viewModel.onHumanGuardSkip()
+                            else -> viewModel.onHumanWitchSkip()
+                        }
+                    },
                     onSendMessage = { msg ->
                         when (val s = uiState) {
                             is GameUiState.Playing -> {

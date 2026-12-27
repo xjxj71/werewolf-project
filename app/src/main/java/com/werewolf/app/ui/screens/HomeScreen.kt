@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,12 +42,14 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.theme.*
 import kotlin.math.cos
 import kotlin.math.sin
@@ -72,32 +75,41 @@ fun HomeScreen(
     onPersonaEditor: () -> Unit = {}
 ) {
     val hasSave by viewModel.hasSave.collectAsState()
-    val infiniteTransition = rememberInfiniteTransition(label = "float")
-    val floatOffset by infiniteTransition.animateFloat(
-        initialValue = 0f, targetValue = -10f,
-        animationSpec = infiniteRepeatable(tween(4000, easing = EaseInOut), RepeatMode.Reverse),
-        label = "floatY"
-    )
+    LaunchedEffect(Unit) { viewModel.refreshHasSave() }
+    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    val lowPerformance = MotionPrefs.lowPerformance(LocalContext.current)
+    var floatOffset = 0f
+    var gradientAngle = 0f
+    var time = 0f
+    if (!reduceMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "float")
+        floatOffset = infiniteTransition.animateFloat(
+            initialValue = 0f, targetValue = -10f,
+            animationSpec = infiniteRepeatable(tween(4000, easing = EaseInOut), RepeatMode.Reverse),
+            label = "floatY"
+        ).value
+        gradientAngle = infiniteTransition.animateFloat(
+            initialValue = 0f, targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(20000, easing = LinearEasing), RepeatMode.Restart),
+            label = "gradientRotation"
+        ).value
+        time = infiniteTransition.animateFloat(
+            initialValue = 0f, targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
+            label = "particleTime"
+        ).value
+    }
 
-    // Gradient rotation for dynamic background
-    val gradientAngle by infiniteTransition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(20000, easing = LinearEasing), RepeatMode.Restart),
-        label = "gradientRotation"
-    )
-
-    // Wolf entrance animation
-    var entered by remember { mutableStateOf(false) }
+    var entered by remember { mutableStateOf(reduceMotion) }
     LaunchedEffect(Unit) { entered = true }
     val wolfScale by animateFloatAsState(
         targetValue = if (entered) 1f else 0.5f,
-        animationSpec = tween(1200, easing = EaseInOut),
+        animationSpec = tween(if (reduceMotion) 0 else 1200, easing = EaseInOut),
         label = "wolfEntrance"
     )
 
-    // Floating particles
-    val particles = remember {
-        List(25) {
+    val particles = remember(lowPerformance) {
+        List(if (lowPerformance) 8 else 25) {
             FloatingParticle(
                 x = Random.nextFloat(),
                 y = Random.nextFloat(),
@@ -108,12 +120,6 @@ fun HomeScreen(
             )
         }
     }
-
-    val time by infiniteTransition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
-        label = "particleTime"
-    )
 
     val extra = WerewolfTheme.extraColors
 
@@ -140,17 +146,18 @@ fun HomeScreen(
             )
         }
 
-        // Floating particles
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            particles.forEach { p ->
-                val px = p.x * size.width
-                val py = p.y * size.height + sin(Math.toRadians((time * p.speed + p.phase).toDouble())).toFloat() * 20f
-                val a = p.alpha * (0.5f + 0.5f * sin(Math.toRadians((time * p.speed * 0.5 + p.phase).toDouble())).toFloat())
-                drawCircle(
-                    color = WolfNightAccent.copy(alpha = a),
-                    radius = p.radius,
-                    center = Offset(px, py)
-                )
+        if (!reduceMotion) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                particles.forEach { p ->
+                    val px = p.x * size.width
+                    val py = p.y * size.height + sin(Math.toRadians((time * p.speed + p.phase).toDouble())).toFloat() * 20f
+                    val a = p.alpha * (0.5f + 0.5f * sin(Math.toRadians((time * p.speed * 0.5 + p.phase).toDouble())).toFloat())
+                    drawCircle(
+                        color = WolfNightAccent.copy(alpha = a),
+                        radius = p.radius,
+                        center = Offset(px, py)
+                    )
+                }
             }
         }
 
@@ -240,7 +247,11 @@ fun HomeScreen(
                 OutlinedButton(
                     onClick = onSpectate,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = WolfNightAccentLight
+                    ),
+                    border = BorderStroke(1.dp, WolfNightBorder)
                 ) {
                     Text("\ud83d\udc41\ufe0f  \u89c2\u6218\u6a21\u5f0f", fontSize = 14.sp)
                 }
@@ -248,7 +259,11 @@ fun HomeScreen(
                 OutlinedButton(
                     onClick = onRules,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = WolfNightAccentLight
+                    ),
+                    border = BorderStroke(1.dp, WolfNightBorder)
                 ) {
                     Text("\ud83d\udcd6  \u6e38\u620f\u89c4\u5219", fontSize = 14.sp)
                 }
@@ -256,7 +271,11 @@ fun HomeScreen(
                 OutlinedButton(
                     onClick = onSettings,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = WolfNightAccentLight
+                    ),
+                    border = BorderStroke(1.dp, WolfNightBorder)
                 ) {
                     Text("\u2699\ufe0f  \u6e38\u620f\u8bbe\u7f6e", fontSize = 14.sp)
                 }
@@ -268,14 +287,22 @@ fun HomeScreen(
                     OutlinedButton(
                         onClick = onStats,
                         modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = WolfNightAccentLight
+                        ),
+                        border = BorderStroke(1.dp, WolfNightBorder)
                     ) {
                         Text("\ud83c\udfc6  \u6218\u7ee9", fontSize = 14.sp)
                     }
                     OutlinedButton(
                         onClick = onPersonaEditor,
                         modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = WolfNightAccentLight
+                        ),
+                        border = BorderStroke(1.dp, WolfNightBorder)
                     ) {
                         Text("\ud83c\udfad  \u4eba\u8bbe", fontSize = 14.sp)
                     }

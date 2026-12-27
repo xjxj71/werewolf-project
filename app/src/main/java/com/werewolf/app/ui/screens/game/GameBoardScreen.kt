@@ -193,10 +193,11 @@ fun GameBoardContent(
                         PlayerAvatar(
                             emoji = player.emoji,
                             number = player.index,
+                            playerName = player.name,
                             isDead = !player.isAlive,
                             isSpeaking = state.currentSpeaker == player.index,
                             role = player.role,
-                            onClick = if (state.needsInput) {
+                            onClick = if (state.needsInput && player.isAlive) {
                                 { selectedTarget = player.index }
                             } else null
                         )
@@ -241,10 +242,11 @@ fun GameBoardContent(
                         PlayerAvatar(
                             emoji = player.emoji,
                             number = player.index,
+                            playerName = player.name,
                             isDead = !player.isAlive,
                             isSpeaking = state.currentSpeaker == player.index,
                             role = player.role,
-                            onClick = if (state.needsInput) {
+                            onClick = if (state.needsInput && player.isAlive) {
                                 { selectedTarget = player.index }
                             } else null
                         )
@@ -394,7 +396,7 @@ fun GameBoardContent(
             DaybreakOverlay(
                 visible = true,
                 deadPlayers = state.deadThisRound,
-                onContinue = { }
+                onContinue = null
             )
         }
 
@@ -415,7 +417,7 @@ fun GameBoardContent(
                 lastWords = lastMsg?.content ?: "",
                 isHumanInput = isHumanDead,
                 onSubmitLastWords = if (isHumanDead) { words -> onSendMessage(words) } else null,
-                onContinue = { }
+                onContinue = null
             )
         }
 
@@ -474,8 +476,8 @@ private fun buildNightActionConfig(state: GameUiState.Playing): ActionModalConfi
         }
         GameState.Phase.GUARD_NIGHT -> ActionModalConfig(
             title = "🛡️ 守卫守护",
-            hint = "选择今晚要守护的玩家",
-            players = state.players.filter { it.isAlive }.map {
+            hint = "选择今晚要守护的玩家（不可连续两晚守同一人）",
+            players = state.players.filter { it.isAlive && it.index != state.guardLastTarget }.map {
                 PlayerSlotData(it.index, it.emoji, it.name)
             },
             showSkipButton = true,

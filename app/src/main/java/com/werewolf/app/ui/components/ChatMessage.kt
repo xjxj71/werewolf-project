@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,7 +91,7 @@ fun TypingIndicator(
                     )
                     Text("●", fontSize = 8.sp, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
                 }
-                Text("思考中...", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.alpha(0.6f))
+                Text("思考中...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -106,9 +105,8 @@ private fun SystemMessage(message: ChatMessageData, modifier: Modifier = Modifie
     ) {
         Text(
             text = message.content,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.alpha(0.7f)
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -126,7 +124,7 @@ private fun AiMessage(message: ChatMessageData, modifier: Modifier = Modifier) {
             SenderLine(emoji = message.emoji, sender = message.sender, color = MaterialTheme.colorScheme.primary)
             Text(
                 text = message.content,
-                fontSize = 12.sp,
+                fontSize = 15.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
             TimestampText(message.timestamp, message.durationMs)
@@ -147,7 +145,7 @@ private fun SelfMessage(message: ChatMessageData, modifier: Modifier = Modifier)
             SenderLine(emoji = message.emoji, sender = message.sender, color = MaterialTheme.colorScheme.tertiary)
             Text(
                 text = message.content,
-                fontSize = 12.sp,
+                fontSize = 15.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
             TimestampText(message.timestamp, message.durationMs)
@@ -161,9 +159,9 @@ private fun TimestampText(timestamp: Long, durationMs: Long? = null) {
     val durationStr = durationMs?.let { " · 发言 " + String.format(java.util.Locale.US, "%.1fs", it / 1000.0) } ?: ""
     Text(
         text = timeStr + durationStr,
-        fontSize = 9.sp,
+        fontSize = 11.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 2.dp).alpha(0.5f)
+        modifier = Modifier.padding(top = 2.dp)
     )
 }
 
@@ -181,7 +179,7 @@ private fun SenderLine(emoji: String, sender: String, color: androidx.compose.ui
     ) {
         Text(
             text = "$emoji $sender",
-            fontSize = 10.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = color
         )

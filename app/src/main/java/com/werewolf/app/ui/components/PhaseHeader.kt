@@ -8,12 +8,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -83,16 +83,16 @@ fun PhaseHeader(
                 fontWeight = FontWeight.SemiBold,
                 color = textColor
             )
-            Text(
-                text = rightIcon,
-                fontSize = 15.sp,
-                modifier = Modifier
-                    .offset(y = -iconOffset.dp)
-                    .then(
-                        if (onRightIconClick != null) Modifier.clickable { onRightIconClick() }
-                        else Modifier
-                    )
-            )
+            if (onRightIconClick != null) {
+                IconButton(
+                    onClick = onRightIconClick,
+                    modifier = Modifier.offset(y = -iconOffset.dp)
+                ) {
+                    Text(text = rightIcon, fontSize = 15.sp)
+                }
+            } else {
+                Text(text = rightIcon, fontSize = 15.sp)
+            }
         }
     }
 }

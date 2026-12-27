@@ -1,6 +1,5 @@
 package com.werewolf.app.ui.screens
 
-import kotlinx.coroutines.delay
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -29,7 +29,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,11 +39,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.components.NightSkyBackground
 import com.werewolf.app.ui.components.PulsingGlow
 import com.werewolf.app.ui.theme.*
@@ -57,30 +61,29 @@ fun RoleRevealScreen(
     roleAbility: String,
     onConfirm: () -> Unit
 ) {
+    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
     var isFlipped by remember { mutableStateOf(false) }
-    val rotation by animateFloatAsState(
+    val animatedRotation by animateFloatAsState(
         targetValue = if (isFlipped) 180f else 0f,
-        animationSpec = tween(800),
+        animationSpec = tween(500),
         label = "cardFlip"
     )
+    val rotation = if (reduceMotion) {
+        if (isFlipped) 180f else 0f
+    } else {
+        animatedRotation
+    }
 
     val extra = WerewolfTheme.extraColors
 
-    // Glow animation after flip
-    val infiniteTransition = rememberInfiniteTransition(label = "cardGlow")
-    val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f, targetValue = 0.7f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOut), RepeatMode.Reverse),
-        label = "glowAlpha"
-    )
-
-    // Particles appear after flip
-    var showParticles by remember { mutableStateOf(false) }
-    LaunchedEffect(isFlipped) {
-        if (isFlipped) {
-            delay(400)
-            showParticles = true
-        }
+    var glowAlpha = 0.4f
+    if (!reduceMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "cardGlow")
+        glowAlpha = infiniteTransition.animateFloat(
+            initialValue = 0.3f, targetValue = 0.7f,
+            animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOut), RepeatMode.Reverse),
+            label = "glowAlpha"
+        ).value
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -91,6 +94,7 @@ fun RoleRevealScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
+                .navigationBarsPadding()
                 .padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -98,7 +102,7 @@ fun RoleRevealScreen(
             Spacer(modifier = Modifier.height(40.dp))
 
             Text(
-                text = "点击卡牌查看你的身份",
+                text = if (isFlipped) "身份仅你可见，点击卡牌可隐藏" else "点击卡牌查看你的身份",
                 style = MaterialTheme.typography.bodyLarge,
                 color = WolfNightAccentLight,
                 textAlign = TextAlign.Center
@@ -114,7 +118,8 @@ fun RoleRevealScreen(
                         rotationY = rotation
                         cameraDistance = 12f * density
                     }
-                    .clickable { isFlipped = !isFlipped },
+                    .semantics { contentDescription = if (isFlipped) "隐藏身份牌" else "翻开身份牌" }
+                    .clickable(role = Role.Button) { isFlipped = !isFlipped },
                 contentAlignment = Alignment.Center
             ) {
                 // Glow behind card when flipped
@@ -200,13 +205,14 @@ fun RoleRevealScreen(
 
             Button(
                 onClick = onConfirm,
+                enabled = isFlipped,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
             ) {
-                Text("我知道了，天黑请闭眼", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (isFlipped) "我知道了，天黑请闭眼" else "请先翻开身份牌", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

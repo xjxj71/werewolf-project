@@ -39,11 +39,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.components.ConfettiOverlay
 import com.werewolf.app.ui.theme.WerewolfTheme
 import com.werewolf.app.viewmodel.PlayerInfo
@@ -68,20 +70,23 @@ fun GameOverScreen(
     var showContent by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { showContent = true }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "victory")
-    val trophyScale by infiniteTransition.animateFloat(
-        initialValue = 0.8f, targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(tween(1000, easing = EaseInOut), RepeatMode.Reverse),
-        label = "trophyBounce"
-    )
-    val titleGlow by infiniteTransition.animateFloat(
-        initialValue = 0.6f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOut), RepeatMode.Reverse),
-        label = "titleGlow"
-    )
+    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    var trophyScale = 1f
+    var titleGlow = 1f
+    if (!reduceMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "victory")
+        trophyScale = infiniteTransition.animateFloat(
+            initialValue = 0.8f, targetValue = 1.15f,
+            animationSpec = infiniteRepeatable(tween(1000, easing = EaseInOut), RepeatMode.Reverse),
+            label = "trophyBounce"
+        ).value
+        titleGlow = infiniteTransition.animateFloat(
+            initialValue = 0.6f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOut), RepeatMode.Reverse),
+            label = "titleGlow"
+        ).value
+    }
 
-    // Stats calculation
-    val totalRounds = players.size // approximate
     val wolfCount = wolfPlayers.size
     val goodCount = goodPlayers.size
     val humanWon = humanRole?.let { role ->
@@ -92,8 +97,8 @@ fun GameOverScreen(
         // Confetti overlay for winning
         ConfettiOverlay(
             modifier = Modifier.fillMaxSize(),
-            isActive = true,
-            particleCount = 100
+            isActive = humanRole != null && humanWon,
+            particleCount = 60
         )
 
         Column(
@@ -105,12 +110,19 @@ fun GameOverScreen(
         ) {
             Spacer(modifier = Modifier.height(32.dp))
 
-            // Animated trophy
-            Text(
-                text = "🏆",
-                fontSize = 56.sp,
-                modifier = Modifier.scale(trophyScale)
-            )
+            if (humanRole != null && humanWon) {
+                Text(
+                    text = "🏆",
+                    fontSize = 56.sp,
+                    modifier = Modifier.scale(trophyScale)
+                )
+            } else {
+                Text(
+                    text = if (humanRole == null) "观战结果" else "本局结束",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
             // Gradient title with glow

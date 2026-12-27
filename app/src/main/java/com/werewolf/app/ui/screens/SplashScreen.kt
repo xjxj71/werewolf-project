@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.BuildConfig
 import com.werewolf.app.ui.components.NightSkyBackground
 import com.werewolf.app.ui.theme.*
 import kotlinx.coroutines.delay
@@ -157,7 +158,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "v2.0.0 · 2026",
+                text = "v${BuildConfig.VERSION_NAME} · 2026",
                 style = MaterialTheme.typography.bodySmall,
                 color = WolfNightSecondaryText
             )

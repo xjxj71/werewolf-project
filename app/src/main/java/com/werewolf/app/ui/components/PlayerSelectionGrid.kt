@@ -19,6 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -71,8 +75,13 @@ fun PlayerSelectionGrid(
                     )
                     .background(bgColor, SlotShape)
                     .border(2.dp, borderColor, SlotShape)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "${player.index}号，${player.name}" +
+                                if (player.isDead) "，已出局" else if (isSelected) "，已选中" else "，可选择"
+                        selected = isSelected
+                    }
                     .then(
-                        if (!player.isDead) Modifier.clickable { onSelect(player.index) }
+                        if (!player.isDead) Modifier.clickable(role = Role.Button) { onSelect(player.index) }
                         else Modifier
                     )
                     .padding(horizontal = 4.dp, vertical = 10.dp)
@@ -84,13 +93,13 @@ fun PlayerSelectionGrid(
                 )
                 Text(
                     text = player.name,
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = "${player.index}",
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.primary,
                     textAlign = TextAlign.Center

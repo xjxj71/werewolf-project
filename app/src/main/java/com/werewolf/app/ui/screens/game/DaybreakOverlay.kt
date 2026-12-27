@@ -3,12 +3,7 @@ package com.werewolf.app.ui.screens.game
 import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.EaseInOut
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
@@ -34,9 +29,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.components.SunriseRays
 import com.werewolf.app.ui.components.WerewolfPrimaryButton
 import com.werewolf.app.ui.theme.*
@@ -46,23 +43,16 @@ import com.werewolf.app.viewmodel.PlayerInfo
 fun DaybreakOverlay(
     visible: Boolean,
     deadPlayers: List<PlayerInfo>,
-    onContinue: () -> Unit
+    onContinue: (() -> Unit)? = null
 ) {
-    // Dramatic reveal animation
-    var showDetails by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    var showDetails by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(reduceMotion) }
     LaunchedEffect(visible) {
-        if (visible) {
+        if (visible && !reduceMotion) {
             delay(800)
             showDetails = true
         }
     }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "daybreak")
-    val sunGlow by infiniteTransition.animateFloat(
-        initialValue = 0.3f, targetValue = 0.8f,
-        animationSpec = infiniteRepeatable(tween(2000, easing = EaseInOut), RepeatMode.Reverse),
-        label = "sunGlow"
-    )
     val textAlpha by animateFloatAsState(
         targetValue = if (showDetails) 1f else 0f,
         animationSpec = tween(600),
@@ -100,7 +90,7 @@ fun DaybreakOverlay(
             // Sunrise rays animation
             SunriseRays(
                 modifier = Modifier.fillMaxSize(),
-                isActive = true
+                isActive = !reduceMotion
             )
 
             // Content
@@ -158,12 +148,14 @@ fun DaybreakOverlay(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(32.dp))
-                WerewolfPrimaryButton(
-                    onClick = onContinue,
-                    text = "继续",
-                    modifier = Modifier.fillMaxWidth(0.6f)
-                )
+                if (onContinue != null) {
+                    Spacer(modifier = Modifier.height(32.dp))
+                    WerewolfPrimaryButton(
+                        onClick = onContinue,
+                        text = "继续",
+                        modifier = Modifier.fillMaxWidth(0.6f)
+                    )
+                }
             }
         }
     }

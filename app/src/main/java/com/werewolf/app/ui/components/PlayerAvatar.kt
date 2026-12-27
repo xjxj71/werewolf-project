@@ -27,11 +27,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.theme.*
 import com.werewolf.engine.model.Role
 
@@ -39,6 +44,7 @@ import com.werewolf.engine.model.Role
 fun PlayerAvatar(
     emoji: String,
     number: Int,
+    playerName: String? = null,
     isDead: Boolean = false,
     isSpeaking: Boolean = false,
     isSelected: Boolean = false,
@@ -65,31 +71,44 @@ fun PlayerAvatar(
 
     val contentAlpha = if (isDead) 0.35f else 1f
 
-    // Speaking pulse animation
-    val infiniteTransition = rememberInfiniteTransition(label = "avatarPulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = EaseInOut),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = EaseInOut),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    var pulseScale = 1f
+    var pulseAlpha = 0f
+    if (isSpeaking && !reduceMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "avatarPulse")
+        pulseScale = infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1000, easing = EaseInOut),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseScale"
+        ).value
+        pulseAlpha = infiniteTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1000, easing = EaseInOut),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseAlpha"
+        ).value
+    }
+    val description = buildString {
+        append("${number}号")
+        if (!playerName.isNullOrBlank()) append("，$playerName")
+        append(if (isDead) "，已出局" else "，存活")
+        if (isSpeaking) append("，正在发言")
+        if (showRoleBadge && role != null) append("，${role.displayName}")
+        if (onClick != null) append("，可选择")
+    }
 
     Box(
         modifier = modifier
             .width(48.dp)
             .heightIn(min = 52.dp)
+            .semantics { contentDescription = description }
     ) {
         // Pulse ring behind avatar (speaking)
         if (isSpeaking) {
@@ -97,6 +116,7 @@ fun PlayerAvatar(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(48.dp)
+                    .scale(pulseScale)
                     .alpha(pulseAlpha)
                     .clip(CircleShape)
                     .background(gold.copy(alpha = 0.3f))

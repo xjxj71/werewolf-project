@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -104,6 +106,13 @@ fun BoardConfigScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (isSelected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = "已选择",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Text(
                             "$seatNum",
                             fontSize = 20.sp,
@@ -112,25 +121,8 @@ fun BoardConfigScreen(
                             else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            if (isSelected) "你的座位" else "空位",
+                            if (isSelected) "你的座位" else "AI座位",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (!isSelected) {
-                        Text(
-                            "AI",
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .background(
-                                    MaterialTheme.colorScheme.outline,
-                                    RoundedCornerShape(4.dp)
-                                )
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -158,7 +150,7 @@ fun BoardConfigScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        Box(modifier = Modifier.padding(16.dp)) {
+        Box(modifier = Modifier.padding(16.dp).navigationBarsPadding()) {
             Button(
                 onClick = { if (selectedSeat > 0) onConfirm(selectedSeat) },
                 modifier = Modifier.fillMaxWidth().height(48.dp),

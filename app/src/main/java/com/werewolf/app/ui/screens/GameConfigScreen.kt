@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -48,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.werewolf.app.ui.components.ToggleSwitch
 import com.werewolf.app.ui.theme.WerewolfTheme
 
 private data class BoardOption(val count: Int, val label: String)
@@ -197,6 +197,19 @@ fun GameConfigScreen(
                 }
             }
 
+            Text(
+                text = when (selectedBoard) {
+                    6 -> "2狼 · 2神 · 2民"
+                    9 -> "3狼 · 3神 · 3民"
+                    10 -> "3狼 · 3神 · 4民"
+                    else -> if (guardOn) "4狼（含狼王）· 4神（含守卫）· 4民 · 含警长竞选"
+                    else "4狼 · 4神（含白痴）· 4民 · 含警长竞选"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp)
+            )
+
             Spacer(modifier = Modifier.height(24.dp))
 
             if (isSpectator) {
@@ -283,23 +296,28 @@ fun GameConfigScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium
                     )
-                    ToggleSwitch(
-                        checked = isOn,
-                        onCheckedChange = {
-                            if (!role.alwaysOn) {
-                                roleStates[key] = it
-                                // 守卫和白痴互斥：打开一个时关闭另一个
-                                if (it && key == "guard") roleStates["idiot"] = false
-                                if (it && key == "idiot") roleStates["guard"] = false
-                            }
-                        },
-                        enabled = !role.alwaysOn
-                    )
+                    if (role.alwaysOn) {
+                        Text(
+                            "固定",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        FilterChip(
+                            selected = isOn,
+                            onClick = {
+                                roleStates[key] = true
+                                if (key == "guard") roleStates["idiot"] = false
+                                if (key == "idiot") roleStates["guard"] = false
+                            },
+                            label = { Text(if (isOn) "已选择" else "选择") }
+                        )
+                    }
                 }
             }
         }
 
-        Box(modifier = Modifier.padding(16.dp)) {
+        Box(modifier = Modifier.padding(16.dp).navigationBarsPadding()) {
             Button(
                 onClick = {
                     val hasGuard = roleStates["guard"] == true

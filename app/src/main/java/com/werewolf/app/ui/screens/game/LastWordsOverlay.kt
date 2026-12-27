@@ -41,7 +41,7 @@ fun LastWordsOverlay(
     lastWords: String,
     isHumanInput: Boolean = false,
     onSubmitLastWords: ((String) -> Unit)? = null,
-    onContinue: () -> Unit
+    onContinue: (() -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -125,16 +125,18 @@ fun LastWordsOverlay(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    Spacer(modifier = Modifier.height(32.dp))
-                    Button(
-                        onClick = onContinue,
-                        modifier = Modifier.fillMaxWidth(0.6f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary
-                        )
-                    ) {
-                        Text("继续", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (onContinue != null) {
+                        Spacer(modifier = Modifier.height(32.dp))
+                        Button(
+                            onClick = onContinue,
+                            modifier = Modifier.fillMaxWidth(0.6f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary
+                            )
+                        ) {
+                            Text("继续", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

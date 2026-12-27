@@ -3,8 +3,8 @@ package com.werewolf.app.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.werewolf.app.ui.theme.WolfToggleOff
@@ -58,33 +59,40 @@ fun ToggleSwitch(
 
     Box(
         modifier = modifier
-            .width(trackWidth)
-            .height(trackHeight)
-            .background(
-                color = if (enabled) trackColor else trackColor.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(12.dp)
-            )
-            .clickable(
+            .size(48.dp)
+            .toggleable(
+                value = checked,
                 enabled = enabled,
+                role = Role.Switch,
                 indication = null,
-                interactionSource = remember { MutableInteractionSource() }
-            ) {
-                onCheckedChange(!checked)
-            },
-        contentAlignment = Alignment.CenterStart
+                interactionSource = remember { MutableInteractionSource() },
+                onValueChange = onCheckedChange
+            ),
+        contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .offset { IntOffset(x = thumbOffset, y = 0) }
-                .offset(x = thumbPadding)
-                .shadow(
-                    elevation = 4.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.15f),
-                    spotColor = Color.Black.copy(alpha = 0.15f)
-                )
-                .size(thumbSize)
-                .background(Color.White, CircleShape)
-        )
+                .width(trackWidth)
+                .height(trackHeight)
+                .background(
+                    color = if (enabled) trackColor else trackColor.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(12.dp)
+                ),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(x = thumbOffset, y = 0) }
+                    .offset(x = thumbPadding)
+                    .shadow(
+                        elevation = 4.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.15f),
+                        spotColor = Color.Black.copy(alpha = 0.15f)
+                    )
+                    .size(thumbSize)
+                    .background(Color.White, CircleShape)
+            )
+        }
     }
 }

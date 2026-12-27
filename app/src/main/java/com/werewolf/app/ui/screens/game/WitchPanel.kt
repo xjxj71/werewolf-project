@@ -59,6 +59,12 @@ fun WitchPanel(
     val victimPlayer = state.nightTarget?.let { targetIdx ->
         state.players.find { it.index == targetIdx }
     }
+    val saveBlockedReason = when {
+        state.witchSaveUsed -> "解药已使用"
+        victimPlayer == null -> "今晚无人被刀"
+        state.players.size == 12 && state.round == 1 && victimPlayer.isHuman -> "12人局首夜不可自救"
+        else -> null
+    }
 
     AnimatedVisibility(
         visible = true,
@@ -122,20 +128,20 @@ fun WitchPanel(
                     PotionCard(
                         emoji = "💚",
                         label = "解药",
-                        description = "救活被害者",
+                        description = saveBlockedReason ?: "救活被害者",
                         color = MaterialTheme.colorScheme.tertiary,
                         borderColor = MaterialTheme.colorScheme.tertiary,
-                        enabled = victimPlayer != null,
+                        enabled = saveBlockedReason == null,
                         onClick = onSave,
                         modifier = Modifier.weight(1f)
                     )
                     PotionCard(
                         emoji = "💜",
                         label = "毒药",
-                        description = "毒杀一名玩家",
+                        description = if (state.witchPoisonUsed) "毒药已使用" else "毒杀一名玩家",
                         color = Color(0xFF8B5CF6),
                         borderColor = Color(0xFF8B5CF6),
-                        enabled = true,
+                        enabled = !state.witchPoisonUsed,
                         onClick = { showPoisonGrid = !showPoisonGrid },
                         modifier = Modifier.weight(1f)
                     )

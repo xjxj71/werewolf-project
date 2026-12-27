@@ -23,6 +23,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.theme.*
 import kotlin.math.cos
 import kotlin.math.sin
@@ -35,8 +37,10 @@ data class Star(
 
 @Composable
 fun NightSkyBackground(modifier: Modifier = Modifier, starCount: Int = 60) {
-    val stars = remember {
-        List(starCount) {
+    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    val lowPerformance = MotionPrefs.lowPerformance(LocalContext.current)
+    val stars = remember(starCount, lowPerformance) {
+        List(if (lowPerformance) minOf(starCount, 20) else starCount) {
             Star(
                 x = Random.nextFloat(), y = Random.nextFloat(),
                 radius = Random.nextFloat() * 1.5f + 0.5f,
@@ -45,12 +49,15 @@ fun NightSkyBackground(modifier: Modifier = Modifier, starCount: Int = 60) {
             )
         }
     }
-    val infiniteTransition = rememberInfiniteTransition(label = "stars")
-    val time by infiniteTransition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
-        label = "time"
-    )
+    var time = 0f
+    if (!reduceMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "stars")
+        time = infiniteTransition.animateFloat(
+            initialValue = 0f, targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
+            label = "time"
+        ).value
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(brush = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NightSkyTop, NightSkyMid, NightSkyBottom)))
         val moonX = size.width * 0.8f; val moonY = size.height * 0.12f; val moonR = size.width * 0.06f
@@ -74,11 +81,14 @@ data class ConfettiParticle(
 @Composable
 fun ConfettiOverlay(modifier: Modifier = Modifier, isActive: Boolean = true, particleCount: Int = 80) {
     if (!isActive) return
+    val context = LocalContext.current
+    if (MotionPrefs.reduceMotion(context)) return
+    val actualCount = if (MotionPrefs.lowPerformance(context)) minOf(particleCount, 20) else particleCount
     var particles by remember { mutableStateOf(emptyList<ConfettiParticle>()) }
     var animProgress by remember { mutableFloatStateOf(0f) }
     val confettiColors = listOf(ParticleConfetti1, ParticleConfetti2, ParticleConfetti3, ParticleConfetti4, ParticleConfetti5, ParticleConfetti6)
-    LaunchedEffect(isActive) {
-        particles = List(particleCount) {
+    LaunchedEffect(isActive, actualCount) {
+        particles = List(actualCount) {
             ConfettiParticle(Random.nextFloat(), -0.1f - Random.nextFloat() * 0.3f,
                 (Random.nextFloat() - 0.5f) * 0.02f, Random.nextFloat() * 0.015f + 0.005f,
                 confettiColors[Random.nextInt(confettiColors.size)], Random.nextFloat() * 8f + 4f,

@@ -38,13 +38,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.werewolf.ai.ApiConfig
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.SettingsViewModel
 import com.werewolf.app.ui.TestResult
 import com.werewolf.app.ui.components.GlassCard
+import com.werewolf.app.ui.components.ToggleSwitch
 import com.werewolf.app.ui.components.WerewolfPrimaryButton
 import com.werewolf.app.ui.components.WerewolfSecondaryButton
 
@@ -55,6 +59,13 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.config.collectAsState()
+    val context = LocalContext.current
+    var reduceMotion by remember { mutableStateOf(MotionPrefs.reduceMotion(context)) }
+    var lowPerformance by remember { mutableStateOf(MotionPrefs.lowPerformance(context)) }
+    val llmVerified = state.llmTestPassed && state.llmVerifiedSignature.isNotBlank() &&
+            state.llmVerifiedSignature == ApiConfig.configSignature(state.llmApiKey, state.llmModelId, state.llmApiUrl)
+    val ttsVerified = state.ttsTestPassed && state.ttsVerifiedSignature.isNotBlank() &&
+            state.ttsVerifiedSignature == ApiConfig.configSignature(state.ttsApiKey, state.ttsModelId, state.ttsApiUrl)
     val fieldColors = OutlinedTextFieldDefaults.colors(
         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -66,8 +77,7 @@ fun SettingsScreen(
                 title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = {
-                        viewModel.save()
-                        onBack()
+                        viewModel.save { onBack() }
                     }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
@@ -88,6 +98,30 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(4.dp))
+
+            SectionLabel("显示与动效")
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MotionSettingRow(
+                        title = "减少动态效果",
+                        description = "关闭环境粒子、循环动画和强制3D效果",
+                        checked = reduceMotion,
+                        onCheckedChange = {
+                            reduceMotion = it
+                            MotionPrefs.setReduceMotion(context, it)
+                        }
+                    )
+                    MotionSettingRow(
+                        title = "低性能模式",
+                        description = "减少背景和庆祝动画的粒子数量",
+                        checked = lowPerformance,
+                        onCheckedChange = {
+                            lowPerformance = it
+                            MotionPrefs.setLowPerformance(context, it)
+                        }
+                    )
+                }
+            }
 
             SectionLabel("服务商")
             GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -134,6 +168,16 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Text(
+                        text = when {
+                            state.llmApiKey.isBlank() -> "当前状态：未配置"
+                            llmVerified -> "当前状态：已验证"
+                            else -> "当前状态：待验证"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (llmVerified) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = state.llmApiKey,
                         onValueChange = { v -> viewModel.updateField { copy(llmApiKey = v) } },
@@ -209,6 +253,16 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Text(
+                        text = when {
+                            state.ttsApiKey.isBlank() -> "当前状态：未配置"
+                            ttsVerified -> "当前状态：已验证"
+                            else -> "当前状态：待验证"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ttsVerified) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = state.ttsApiKey,
                         onValueChange = { v -> viewModel.updateField { copy(ttsApiKey = v) } },
@@ -316,6 +370,29 @@ private fun ModelPicker(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun MotionSettingRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        ToggleSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

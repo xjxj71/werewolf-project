@@ -18,3 +18,4 @@ local.properties
 *.apk
 .kotlin/
 /com/
+docs/audit-screenshots/*.xml

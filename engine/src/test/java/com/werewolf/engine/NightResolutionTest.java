@@ -164,6 +164,7 @@ public class NightResolutionTest {
         }
         RuleEngine ruleEngine = new RuleEngine();
         assertEquals("good", ruleEngine.checkWinner(engine.getState()));
+        engine.tryFinalizeGameOver();
         assertTrue(engine.getState().isGameOver());
     }
 

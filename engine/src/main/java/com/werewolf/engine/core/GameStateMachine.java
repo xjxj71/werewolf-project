@@ -20,14 +20,12 @@ import java.util.List;
 public class GameStateMachine {
 
     private GameState state;
-    private boolean pkTied;
 
     public GameStateMachine(GameState state) {
         if (state == null) {
             throw new IllegalArgumentException("GameState 不能为空");
         }
         this.state = state;
-        this.pkTied = false;
     }
 
     /**
@@ -44,6 +42,10 @@ public class GameStateMachine {
      */
     public Phase nextPhase() {
         Phase current = state.getCurrentPhase();
+        if (current == Phase.GAME_OVER || (state.getWinner() != null && current == Phase.LAST_WORDS)) {
+            state.setCurrentPhase(Phase.GAME_OVER);
+            return Phase.GAME_OVER;
+        }
         Phase next;
 
         switch (current) {
@@ -94,7 +96,7 @@ public class GameStateMachine {
                 }
                 break;
             case VOTING:
-                if (pkTied) {
+                if (state.isPkTied()) {
                     next = Phase.PK_SPEECH;
                 } else if (state.isWolfExploded()) {
                     // 狼人自爆，跳过后续直接进入黑夜
@@ -112,10 +114,10 @@ public class GameStateMachine {
                 next = Phase.PK_VOTING;
                 break;
             case PK_VOTING:
-                if (pkTied) {
+                if (state.isPkTied()) {
                     // PK 仍平票，无人出局，进入下一夜
                     state.setCurrentRound(state.getCurrentRound() + 1);
-                    pkTied = false;
+                    state.setPkTied(false);
                     next = determineNightStartPhase();
                 } else {
                     // PK 有结果，进入下一夜
@@ -144,35 +146,32 @@ public class GameStateMachine {
     public boolean requiresHumanAction(int playerIndex) {
         Phase phase = state.getCurrentPhase();
         Player player = findPlayer(playerIndex);
-        if (player == null || !player.isAlive()) {
-            return false;
-        }
+        if (player == null) return false;
 
         switch (phase) {
             case GUARD_NIGHT:
-                return player.getRole() == Role.GUARD;
+                return player.isAlive() && player.getRole() == Role.GUARD;
             case WOLF_NIGHT:
-                return player.getRole() == Role.WEREWOLF || player.getRole() == Role.WOLF_KING;
+                return player.isAlive() && (player.getRole() == Role.WEREWOLF || player.getRole() == Role.WOLF_KING);
             case SEER_NIGHT:
-                return player.getRole() == Role.SEER;
+                return player.isAlive() && player.getRole() == Role.SEER;
             case WITCH_NIGHT:
-                return player.getRole() == Role.WITCH;
+                return player.isAlive() && player.getRole() == Role.WITCH;
             case LAST_WORDS:
+                if (player.isAlive() || player.getDiedReason() == null) return false;
                 if (state.isLastWordsAfterVote()) {
-                    // 投票出局遗言：仅出局玩家本人
                     Integer idx = state.getLastWordsPlayerIndex();
-                    return idx != null && idx.intValue() == playerIndex;
+                    return idx != null && idx == playerIndex;
                 }
-                // 首夜死亡遗言需要死者来说
-                return state.getCurrentRound() == 1 && !player.isAlive() && player.getDiedReason() != null;
+                return state.getCurrentRound() == 1;
             case DAY_SPEECH:
                 return player.isAlive();
             case VOTING:
-                return player.isAlive();
+                return player.canVote();
             case PK_SPEECH:
-            case PK_VOTING:
-                // PK 阶段只有被平票的玩家参与
                 return player.isAlive() && isPKCandidate(playerIndex);
+            case PK_VOTING:
+                return player.canVote() && !isPKCandidate(playerIndex);
             default:
                 return false;
         }
@@ -209,9 +208,9 @@ public class GameStateMachine {
                 // 非首夜或没有死者则跳过遗言
                 return state.getCurrentRound() != 1 || !hasDeadPlayers();
             case PK_SPEECH:
+                return !state.isPkTied();
             case PK_VOTING:
-                // 没有 PK 则跳过
-                return !pkTied;
+                return false;
             default:
                 return false;
         }
@@ -242,7 +241,7 @@ public class GameStateMachine {
      * @param pkTied 是否平票
      */
     public void setPkTied(boolean pkTied) {
-        this.pkTied = pkTied;
+        state.setPkTied(pkTied);
     }
 
     /**

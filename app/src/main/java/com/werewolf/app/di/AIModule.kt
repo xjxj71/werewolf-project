@@ -37,7 +37,7 @@ object AIModule {
         val pb = PromptBuilder()
         val templateNames = listOf(
             "speech_generation", "night_wolf", "night_seer",
-            "night_witch", "night_guard", "police_election"
+            "night_witch", "night_guard", "night_hunter", "night_police_badge", "police_election"
         )
         for (name in templateNames) {
             try {

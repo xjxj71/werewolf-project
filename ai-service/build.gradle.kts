@@ -13,4 +13,5 @@ dependencies {
     implementation(project(":engine"))
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation("org.json:json:20251224")
+    testImplementation("junit:junit:4.13.2")
 }

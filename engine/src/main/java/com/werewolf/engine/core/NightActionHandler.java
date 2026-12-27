@@ -31,6 +31,13 @@ public class NightActionHandler {
             throw new IllegalArgumentException("GameState 不能为空");
         }
 
+        if (!hasAliveWolf(state)) {
+            throw new IllegalStateException("没有存活狼人，无法刀人");
+        }
+        if (targetIndex <= 0) {
+            state.setWolfKillTarget(null);
+            return;
+        }
         Player target = findPlayer(state, targetIndex);
         if (target == null) {
             throw new IllegalArgumentException("目标玩家不存在: " + targetIndex);
@@ -39,7 +46,6 @@ public class NightActionHandler {
             throw new IllegalArgumentException("目标玩家已死亡: " + targetIndex);
         }
 
-        // 记录狼刀目标（实际死亡在 resolveNight 时结算）
         state.setWolfKillTarget(targetIndex);
     }
 
@@ -55,9 +61,11 @@ public class NightActionHandler {
             throw new IllegalArgumentException("GameState 不能为空");
         }
 
-        // 空守：不设守护目标
+        if (!hasAliveRole(state, Role.GUARD)) {
+            throw new IllegalStateException("守卫已死亡，无法守护");
+        }
         if (targetIndex <= 0) {
-            state.setGuardLastTarget(null);
+            state.setGuardCurrentTarget(null);
             return;
         }
 
@@ -69,8 +77,11 @@ public class NightActionHandler {
         if (target == null) {
             throw new IllegalArgumentException("目标玩家不存在: " + targetIndex);
         }
+        if (!target.isAlive()) {
+            throw new IllegalArgumentException("目标玩家已死亡: " + targetIndex);
+        }
 
-        state.setGuardLastTarget(targetIndex);
+        state.setGuardCurrentTarget(targetIndex);
     }
 
     /**
@@ -85,9 +96,15 @@ public class NightActionHandler {
             throw new IllegalArgumentException("GameState 不能为空");
         }
 
+        if (!hasAliveRole(state, Role.SEER)) {
+            throw new IllegalStateException("预言家已死亡，无法查验");
+        }
         Player target = findPlayer(state, targetIndex);
         if (target == null) {
             throw new IllegalArgumentException("目标玩家不存在: " + targetIndex);
+        }
+        if (!target.isAlive()) {
+            throw new IllegalArgumentException("目标玩家已死亡: " + targetIndex);
         }
 
         String camp = target.getCamp() != null ? target.getCamp() : "good";
@@ -136,8 +153,10 @@ public class NightActionHandler {
             throw new IllegalArgumentException("GameState 不能为空");
         }
 
-        // 每晚只能用一瓶药：如果已经用了救药，就不能再用毒药
-        if (state.getWitchSaveTarget() != null && state.getWitchSaveTarget() > 0) {
+        if (getAliveWitchIndex(state) < 0) {
+            throw new IllegalStateException("女巫已死亡，无法下毒");
+        }
+        if (state.getWitchSaveTarget() != null) {
             throw new IllegalStateException("女巫本晚已使用解药，不能再用毒药");
         }
 
@@ -148,6 +167,9 @@ public class NightActionHandler {
         Player target = findPlayer(state, targetIndex);
         if (target == null) {
             throw new IllegalArgumentException("目标玩家不存在: " + targetIndex);
+        }
+        if (!target.isAlive()) {
+            throw new IllegalArgumentException("目标玩家已死亡: " + targetIndex);
         }
 
         state.setWitchPoisonUsed(true);
@@ -234,6 +256,15 @@ public class NightActionHandler {
         if (deadPlayer == null) {
             throw new IllegalArgumentException("玩家不存在: " + deadPlayerIndex);
         }
+        if (state.getBoardConfig() == null || state.getBoardConfig().getTotalPlayers() != 12) {
+            throw new IllegalStateException("仅12人局支持警徽");
+        }
+        if (state.isPoliceBadgeDestroyed()) {
+            throw new IllegalStateException("警徽已撕毁，不能再次操作");
+        }
+        if (deadPlayer.isAlive() || state.getPoliceChief() == null || state.getPoliceChief() != deadPlayerIndex) {
+            throw new IllegalStateException("只有已死亡的现任警长可以处理警徽");
+        }
 
         if ("transfer".equals(action)) {
             Player target = findPlayer(state, targetIndex);
@@ -262,6 +293,22 @@ public class NightActionHandler {
     }
 
     // ========== 私有辅助方法 ==========
+
+    private boolean hasAliveWolf(GameState state) {
+        for (Player player : state.getPlayers()) {
+            if (player.isAlive() && (player.getRole() == Role.WEREWOLF || player.getRole() == Role.WOLF_KING)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasAliveRole(GameState state, Role role) {
+        for (Player player : state.getPlayers()) {
+            if (player.isAlive() && player.getRole() == role) return true;
+        }
+        return false;
+    }
 
     private Player findPlayer(GameState state, int playerIndex) {
         for (Player p : state.getPlayers()) {

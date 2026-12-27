@@ -22,10 +22,19 @@ class GameSaveManager @Inject constructor(
     /**
      * 存档（Room 阻塞访问，统一放 IO 线程）
      */
-    suspend fun saveGame(engine: GameEngine, boardSize: Int, personas: Map<String, AIPersona>): Boolean =
-        withContext(Dispatchers.IO) { saveGameSync(engine, boardSize, personas) }
+    suspend fun saveGame(
+        engine: GameEngine,
+        boardSize: Int,
+        personas: Map<String, AIPersona>,
+        snapshot: GameSessionSnapshot = GameSessionSnapshot()
+    ): Boolean = withContext(Dispatchers.IO) { saveGameSync(engine, boardSize, personas, snapshot) }
 
-    private fun saveGameSync(engine: GameEngine, boardSize: Int, personas: Map<String, AIPersona>): Boolean {
+    private fun saveGameSync(
+        engine: GameEngine,
+        boardSize: Int,
+        personas: Map<String, AIPersona>,
+        snapshot: GameSessionSnapshot
+    ): Boolean {
         try {
             val state = engine.state ?: return false
             val json = JSONObject().apply {
@@ -38,6 +47,8 @@ class GameSaveManager @Inject constructor(
                 put("policeChief", state.policeChief ?: JSONObject.NULL)
                 put("policeBadgeDestroyed", state.isPoliceBadgeDestroyed)
                 put("guardLastTarget", state.guardLastTarget ?: JSONObject.NULL)
+                put("guardCurrentTarget", state.guardCurrentTarget ?: JSONObject.NULL)
+                put("pkTied", state.isPkTied)
                 put("wolfKillTarget", state.wolfKillTarget ?: JSONObject.NULL)
                 put("witchSaveTarget", state.witchSaveTarget ?: JSONObject.NULL)
                 put("witchPoisonTarget", state.witchPoisonTarget ?: JSONObject.NULL)
@@ -52,6 +63,7 @@ class GameSaveManager @Inject constructor(
                 put("winner", state.winner ?: JSONObject.NULL)
                 put("startedAt", state.startedAt)
                 put("finishedAt", state.finishedAt)
+                put("session", snapshot.toJson())
                 put("seerChecks", JSONArray().apply {
                     state.seerChecks.forEach { c ->
                         put(JSONObject().apply {
@@ -123,10 +135,10 @@ class GameSaveManager @Inject constructor(
      * 读档
      * @return Pair(boardSize, personas) 或 null
      */
-    suspend fun loadGame(engine: GameEngine): Pair<Int, Map<String, AIPersona>>? =
+    suspend fun loadGame(engine: GameEngine): Triple<Int, Map<String, AIPersona>, GameSessionSnapshot>? =
         withContext(Dispatchers.IO) { loadGameSync(engine) }
 
-    private fun loadGameSync(engine: GameEngine): Pair<Int, Map<String, AIPersona>>? {
+    private fun loadGameSync(engine: GameEngine): Triple<Int, Map<String, AIPersona>, GameSessionSnapshot>? {
         try {
             val jsonStr = gameDao.getConfig("game_save") ?: return null
             val json = JSONObject(jsonStr)
@@ -186,6 +198,8 @@ class GameSaveManager @Inject constructor(
             if (!json.isNull("policeChief")) state.setPoliceChief(json.getInt("policeChief"))
             state.setPoliceBadgeDestroyed(json.getBoolean("policeBadgeDestroyed"))
             if (!json.isNull("guardLastTarget")) state.setGuardLastTarget(json.getInt("guardLastTarget"))
+            if (!json.isNull("guardCurrentTarget")) state.setGuardCurrentTarget(json.getInt("guardCurrentTarget"))
+            state.setPkTied(json.optBoolean("pkTied", false))
             if (!json.isNull("wolfKillTarget")) state.setWolfKillTarget(json.getInt("wolfKillTarget"))
             if (!json.isNull("witchSaveTarget")) state.setWitchSaveTarget(json.getInt("witchSaveTarget"))
             if (!json.isNull("witchPoisonTarget")) state.setWitchPoisonTarget(json.getInt("witchPoisonTarget"))
@@ -241,7 +255,9 @@ class GameSaveManager @Inject constructor(
                 }
             }
 
-            return Pair(boardSize, personas)
+            val snapshot = json.optJSONObject("session")?.let { GameSessionSnapshot.fromJson(it) }
+                ?: GameSessionSnapshot(schemaVersion = 1)
+            return Triple(boardSize, personas, snapshot)
         } catch (e: Exception) {
             return null
         }

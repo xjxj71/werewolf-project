@@ -3,6 +3,9 @@ package com.werewolf.app.ui
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,17 +25,22 @@ import com.werewolf.app.ui.screens.SettingsScreen
 import com.werewolf.app.ui.screens.SplashScreen
 import com.werewolf.app.ui.screens.game.GameScreen
 import com.werewolf.app.ui.theme.WerewolfTheme
+import com.werewolf.ai.ApiConfig
 import com.werewolf.engine.model.BoardConfig
 import com.werewolf.engine.model.Role
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Collections
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject lateinit var apiConfig: ApiConfig
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             var isNightMode by remember { mutableStateOf(false) }
+            var showAccessDialog by remember { mutableStateOf(false) }
             WerewolfTheme(isNightMode = isNightMode) {
                 val navController = rememberNavController()
                 NavHost(navController, startDestination = "splash") {
@@ -49,11 +57,17 @@ class MainActivity : ComponentActivity() {
 
                     composable("home") {
                         HomeScreen(
-                            onStartGame = { navController.navigate("game_config") },
-                            onSpectate = { navController.navigate("spectator_config") },
+                            onStartGame = {
+                                if (apiConfig.isReady) navController.navigate("game_config") else showAccessDialog = true
+                            },
+                            onSpectate = {
+                                if (apiConfig.isReady) navController.navigate("spectator_config") else showAccessDialog = true
+                            },
                             onRules = { navController.navigate("role_guide") },
                             onSettings = { navController.navigate("settings") },
-                            onContinueGame = { navController.navigate("game/continue") },
+                            onContinueGame = {
+                                if (apiConfig.isReady) navController.navigate("game/continue") else showAccessDialog = true
+                            },
                             onStats = { navController.navigate("game_stats") },
                             onPersonaEditor = { navController.navigate("persona_editor") }
                         )
@@ -219,6 +233,31 @@ class MainActivity : ComponentActivity() {
                             onBack = { navController.popBackStack() }
                         )
                     }
+                }
+
+                if (showAccessDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showAccessDialog = false },
+                        title = { Text("需要验证 AI 配置") },
+                        text = {
+                            Text(
+                                if (apiConfig.isTtsConfigured && !apiConfig.isTtsReady) {
+                                    "当前推理模型或语音配置尚未通过验证。请检查 LLM，并重新测试已配置的 TTS。"
+                                } else {
+                                    "请先在设置中填写推理模型配置，并通过当前配置的连接测试。"
+                                }
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showAccessDialog = false
+                                navController.navigate("settings")
+                            }) { Text("前往设置") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showAccessDialog = false }) { Text("取消") }
+                        }
+                    )
                 }
             }
         }

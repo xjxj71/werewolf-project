@@ -6,8 +6,10 @@ import com.werewolf.engine.model.VoteRecord;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 投票系统
@@ -60,17 +62,15 @@ public class VoteSystem {
 
         Map<Player, Double> voteCount = new HashMap<>();
         Map<Integer, Player> playerMap = buildPlayerMap(alivePlayers);
+        Set<Integer> countedVoters = new HashSet<>();
 
         for (VoteRecord vote : votes) {
-            Integer targetIdx = vote.getTargetIndex();
-            if (targetIdx == null) {
-                // 弃权
+            Player voter = findVoterByIndex(alivePlayers, vote.getVoterIndex());
+            if (voter == null || !voter.canVote() || !countedVoters.add(vote.getVoterIndex())) {
                 continue;
             }
-
-            // 白痴翻牌后不能投票，跳过其投票
-            Player voter = findVoterByIndex(alivePlayers, vote.getVoterIndex());
-            if (voter != null && voter.isIdiotRevealed()) {
+            Integer targetIdx = vote.getTargetIndex();
+            if (targetIdx == null) {
                 continue;
             }
 
@@ -132,20 +132,19 @@ public class VoteSystem {
 
         Map<Player, Double> voteCount = new HashMap<>();
         Map<Integer, Player> candidateMap = buildPlayerMap(pkCandidates);
+        Set<Integer> countedVoters = new HashSet<>();
 
         for (VoteRecord vote : pkVotes) {
+            Player voter = findVoterByIndex(alivePlayers, vote.getVoterIndex());
+            if (voter == null || !voter.canVote() || candidateMap.containsKey(vote.getVoterIndex())
+                    || !countedVoters.add(vote.getVoterIndex())) {
+                continue;
+            }
             Integer targetIdx = vote.getTargetIndex();
             if (targetIdx == null) {
                 continue;
             }
 
-            // 白痴翻牌后不能投票，跳过其投票
-            Player voter = findVoterByIndex(alivePlayers, vote.getVoterIndex());
-            if (voter != null && voter.isIdiotRevealed()) {
-                continue;
-            }
-
-            // PK 投票只能投 PK 候选人
             Player target = candidateMap.get(targetIdx);
             if (target == null) {
                 continue;

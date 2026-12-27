@@ -62,11 +62,15 @@ public class GameState {
     /** 守卫上一轮守护的目标（玩家编号），首轮为null，用于防止连续守护 */
     private Integer guardLastTarget;
 
+    private Integer guardCurrentTarget;
+
     /** 胜利阵营 "wolf" / "good"，游戏未结束时为null */
     private String winner;
 
     /** PK 候选人玩家编号列表（平票进入 PK 的玩家） */
     private List<Integer> pkCandidates;
+
+    private boolean pkTied;
 
     /** 本轮是否发生狼人自爆 */
     private boolean wolfExploded;
@@ -156,49 +160,19 @@ public class GameState {
      * 重置每轮夜晚的临时目标（每轮开始时调用）
      */
     public void resetNightTargets() {
+        this.guardLastTarget = this.guardCurrentTarget;
+        this.guardCurrentTarget = null;
         this.wolfKillTarget = null;
         this.witchSaveTarget = null;
         this.witchPoisonTarget = null;
     }
 
-    /**
-     * 判断游戏是否结束
-     * 仅查询状态，不修改 winner 字段
-     */
     public boolean isGameOver() {
-        return winner != null || checkGameOver() != null;
+        return winner != null || currentPhase == Phase.GAME_OVER;
     }
 
-    /**
-     * 获取胜利阵营，首次调用时计算并缓存到 winner 字段
-     */
     public String getWinner() {
-        if (winner == null) {
-            winner = checkGameOver();
-        }
         return winner;
-    }
-
-    /**
-     * 标准狼人杀屠边规则：
-     * - 所有狼人死亡 → 好人胜利
-     * - 所有平民死亡（屠民）或所有神职死亡（屠神）→ 狼人胜利
-     * 与 RuleEngine.checkWinner() 逻辑一致
-     */
-    private String checkGameOver() {
-        long aliveWolves = players.stream()
-                .filter(p -> p.isAlive() && (p.getRole() == Role.WEREWOLF || p.getRole() == Role.WOLF_KING))
-                .count();
-        long aliveGods = players.stream()
-                .filter(p -> p.isAlive() && p.getRole().isGod())
-                .count();
-        long aliveVillagers = players.stream()
-                .filter(p -> p.isAlive() && p.getRole() == Role.VILLAGER)
-                .count();
-
-        if (aliveWolves == 0) return "good";
-        if (aliveVillagers == 0 || aliveGods == 0) return "wolf";
-        return null;
     }
 
     // ========== Getters & Setters ==========
@@ -283,6 +257,14 @@ public class GameState {
         this.guardLastTarget = guardLastTarget;
     }
 
+    public Integer getGuardCurrentTarget() {
+        return guardCurrentTarget;
+    }
+
+    public void setGuardCurrentTarget(Integer guardCurrentTarget) {
+        this.guardCurrentTarget = guardCurrentTarget;
+    }
+
     public void setWinner(String winner) {
         this.winner = winner;
     }
@@ -333,6 +315,14 @@ public class GameState {
 
     public void setPkCandidates(List<Integer> pkCandidates) {
         this.pkCandidates = pkCandidates;
+    }
+
+    public boolean isPkTied() {
+        return pkTied;
+    }
+
+    public void setPkTied(boolean pkTied) {
+        this.pkTied = pkTied;
     }
 
     public boolean isWolfExploded() {

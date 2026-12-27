@@ -1,5 +1,7 @@
 package com.werewolf.ai;
 
+import java.util.Objects;
+
 /**
  * API 配置
  * LLM: 默认智谱 GLM-4.7
@@ -36,16 +38,22 @@ public class ApiConfig {
     private float temperature = 0.8f;
     private boolean testPassed = false;
     private boolean ttsTestPassed = false;
+    private String llmVerifiedSignature = "";
+    private String ttsVerifiedSignature = "";
 
     public ApiConfig() {}
 
     // ========== LLM ==========
 
     public String getLlmModelId() { return llmModelId; }
-    public void setLlmModelId(String llmModelId) { this.llmModelId = llmModelId; }
+    public void setLlmModelId(String llmModelId) {
+        this.llmModelId = llmModelId == null || llmModelId.trim().isEmpty() ? DEFAULT_LLM_MODEL_ID : llmModelId;
+    }
 
     public String getLlmApiUrl() { return llmApiUrl; }
-    public void setLlmApiUrl(String llmApiUrl) { this.llmApiUrl = llmApiUrl; }
+    public void setLlmApiUrl(String llmApiUrl) {
+        this.llmApiUrl = llmApiUrl == null || llmApiUrl.trim().isEmpty() ? DEFAULT_LLM_API_URL : llmApiUrl;
+    }
 
     public String getLlmApiKey() { return llmApiKey; }
     public void setLlmApiKey(String llmApiKey) { this.llmApiKey = llmApiKey; }
@@ -53,10 +61,14 @@ public class ApiConfig {
     // ========== TTS ==========
 
     public String getTtsModelId() { return ttsModelId; }
-    public void setTtsModelId(String ttsModelId) { this.ttsModelId = ttsModelId; }
+    public void setTtsModelId(String ttsModelId) {
+        this.ttsModelId = ttsModelId == null || ttsModelId.trim().isEmpty() ? DEFAULT_TTS_MODEL_ID : ttsModelId;
+    }
 
     public String getTtsApiUrl() { return ttsApiUrl; }
-    public void setTtsApiUrl(String ttsApiUrl) { this.ttsApiUrl = ttsApiUrl; }
+    public void setTtsApiUrl(String ttsApiUrl) {
+        this.ttsApiUrl = ttsApiUrl == null || ttsApiUrl.trim().isEmpty() ? DEFAULT_TTS_API_URL : ttsApiUrl;
+    }
 
     public String getTtsApiKey() { return ttsApiKey; }
     public void setTtsApiKey(String ttsApiKey) { this.ttsApiKey = ttsApiKey; }
@@ -70,10 +82,42 @@ public class ApiConfig {
     public void setTemperature(float temperature) { this.temperature = temperature; }
 
     public boolean isTestPassed() { return testPassed; }
-    public void setTestPassed(boolean testPassed) { this.testPassed = testPassed; }
+    public void setTestPassed(boolean testPassed) {
+        this.testPassed = testPassed;
+        if (!testPassed) this.llmVerifiedSignature = "";
+    }
 
     public boolean isTtsTestPassed() { return ttsTestPassed; }
-    public void setTtsTestPassed(boolean ttsTestPassed) { this.ttsTestPassed = ttsTestPassed; }
+    public void setTtsTestPassed(boolean ttsTestPassed) {
+        this.ttsTestPassed = ttsTestPassed;
+        if (!ttsTestPassed) this.ttsVerifiedSignature = "";
+    }
+
+    public String getLlmConfigSignature() {
+        return signature(llmApiKey, llmModelId, llmApiUrl);
+    }
+
+    public String getTtsConfigSignature() {
+        return signature(ttsApiKey, ttsModelId, ttsApiUrl);
+    }
+
+    public String getLlmVerifiedSignature() { return llmVerifiedSignature; }
+    public void setLlmVerifiedSignature(String signature) {
+        this.llmVerifiedSignature = signature == null ? "" : signature;
+    }
+
+    public String getTtsVerifiedSignature() { return ttsVerifiedSignature; }
+    public void setTtsVerifiedSignature(String signature) {
+        this.ttsVerifiedSignature = signature == null ? "" : signature;
+    }
+
+    public static String configSignature(String key, String model, String url) {
+        return Integer.toHexString(Objects.hash(key, model, url));
+    }
+
+    private static String signature(String key, String model, String url) {
+        return configSignature(key, model, url);
+    }
 
     // ========== 状态判断 ==========
 
@@ -93,21 +137,21 @@ public class ApiConfig {
      * 已配置 → true（直接尝试播放，失败自然降级）
      */
     public boolean isTtsReady() {
-        return isTtsConfigured();
+        return isTtsConfigured() && ttsTestPassed && getTtsConfigSignature().equals(ttsVerifiedSignature);
     }
 
     /**
-     * LLM 是否就绪（配置完整 + 测试通过）
+     * LLM 是否就绪（配置完整 + 当前配置测试通过）
      */
     public boolean isLlmReady() {
-        return isValid() && testPassed;
+        return isValid() && testPassed && getLlmConfigSignature().equals(llmVerifiedSignature);
     }
 
     /**
-     * 整体是否可以开始游戏（只检查 LLM，TTS 是可选增强）
+     * 整体是否可以开始游戏（TTS 未配置时允许纯文字模式）
      */
     public boolean isReady() {
-        return isLlmReady();
+        return isLlmReady() && (!isTtsConfigured() || isTtsReady());
     }
 
     /**

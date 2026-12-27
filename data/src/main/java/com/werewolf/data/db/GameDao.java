@@ -52,16 +52,22 @@ public interface GameDao {
 
     // ========== NightAction ==========
     @Insert long insertNightAction(NightActionEntity action);
+    @Query("SELECT COUNT(*) FROM night_action WHERE gameId = :gameId AND roundNum = :roundNum AND actorId = :actorId AND actionType = :actionType")
+    int countNightAction(long gameId, int roundNum, int actorId, String actionType);
     @Query("SELECT * FROM night_action WHERE gameId = :gameId ORDER BY roundNum, id")
     List<NightActionEntity> getNightActions(long gameId);
 
     // ========== VoteRecord ==========
     @Insert long insertVote(VoteRecordEntity vote);
+    @Query("SELECT COUNT(*) FROM vote_record WHERE gameId = :gameId AND roundNum = :roundNum AND voteType = :voteType AND voterId = :voterId")
+    int countVote(long gameId, int roundNum, String voteType, int voterId);
     @Query("SELECT * FROM vote_record WHERE gameId = :gameId ORDER BY roundNum, id")
     List<VoteRecordEntity> getVotes(long gameId);
 
     // ========== SpeechRecord ==========
     @Insert long insertSpeech(SpeechRecordEntity speech);
+    @Query("SELECT COUNT(*) FROM speech_record WHERE gameId = :gameId AND roundNum = :roundNum AND phase = :phase AND speakerId = :speakerId")
+    int countSpeech(long gameId, int roundNum, String phase, int speakerId);
     @Query("SELECT * FROM speech_record WHERE gameId = :gameId ORDER BY roundNum, id")
     List<SpeechRecordEntity> getSpeeches(long gameId);
 

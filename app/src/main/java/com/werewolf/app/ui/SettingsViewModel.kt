@@ -55,10 +55,13 @@ class SettingsViewModel @Inject constructor(
                 ttsApiUrl = ttsUrl,
                 llmTestPassed = llmTestPassed,
                 ttsTestPassed = ttsTestPassed,
+                llmVerifiedSignature = gameDao.getConfig("llm_test_signature") ?: "",
+                ttsVerifiedSignature = gameDao.getConfig("tts_test_signature") ?: "",
                 providerPreset = preset
             )
-            _config.value = saved
-            applyToApiConfig(saved)
+            val normalized = normalize(saved)
+            _config.value = normalized
+            applyToApiConfig(normalized)
         }
     }
 
@@ -72,7 +75,30 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun updateField(update: SettingsFormState.() -> SettingsFormState) {
-        _config.value = _config.value.update()
+        val current = _config.value
+        _config.value = invalidateChangedConfig(current, current.update())
+    }
+
+    private fun normalize(state: SettingsFormState): SettingsFormState = state.copy(
+        llmModelId = state.llmModelId.ifBlank { ApiConfig.DEFAULT_LLM_MODEL_ID },
+        llmApiUrl = state.llmApiUrl.ifBlank { ApiConfig.DEFAULT_LLM_API_URL },
+        ttsModelId = state.ttsModelId.ifBlank { ApiConfig.DEFAULT_TTS_MODEL_ID },
+        ttsApiUrl = state.ttsApiUrl.ifBlank { ApiConfig.DEFAULT_TTS_API_URL }
+    )
+
+    private fun invalidateChangedConfig(current: SettingsFormState, updated: SettingsFormState): SettingsFormState {
+        val llmChanged = ApiConfig.configSignature(current.llmApiKey, current.llmModelId, current.llmApiUrl) !=
+                ApiConfig.configSignature(updated.llmApiKey, updated.llmModelId, updated.llmApiUrl)
+        val ttsChanged = ApiConfig.configSignature(current.ttsApiKey, current.ttsModelId, current.ttsApiUrl) !=
+                ApiConfig.configSignature(updated.ttsApiKey, updated.ttsModelId, updated.ttsApiUrl)
+        return updated.copy(
+            llmTestPassed = if (llmChanged) false else updated.llmTestPassed,
+            llmVerifiedSignature = if (llmChanged) "" else updated.llmVerifiedSignature,
+            llmTestResult = if (llmChanged) TestResult.None else updated.llmTestResult,
+            ttsTestPassed = if (ttsChanged) false else updated.ttsTestPassed,
+            ttsVerifiedSignature = if (ttsChanged) "" else updated.ttsVerifiedSignature,
+            ttsTestResult = if (ttsChanged) TestResult.None else updated.ttsTestResult
+        )
     }
 
     /**
@@ -104,7 +130,7 @@ class SettingsViewModel @Inject constructor(
             )
             else -> s.copy(providerPreset = "custom")
         }
-        _config.value = updated
+        _config.value = invalidateChangedConfig(s, updated)
         // 已填 Key 时顺便拉一次模型列表，方便直接选择
         if (updated.llmApiKey.isNotBlank()) fetchLlmModels()
         if (updated.ttsApiKey.isNotBlank()) fetchTtsModels()
@@ -166,49 +192,64 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun save(): Boolean {
-        val s = _config.value
-        if (s.llmApiKey.isBlank()) return false
+    fun save(onComplete: (Boolean) -> Unit = {}): Boolean {
+        val s = normalize(_config.value)
+        _config.value = s
+        if (s.llmApiKey.isBlank()) {
+            onComplete(false)
+            return false
+        }
         applyToApiConfig(s)
-        viewModelScope.launch(Dispatchers.IO) {
-            gameDao.saveConfig(UserConfigEntity().apply { key = "llm_api_key"; value = s.llmApiKey })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "llm_model_id"; value = s.llmModelId })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "llm_api_url"; value = s.llmApiUrl })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "tts_api_key"; value = s.ttsApiKey })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "tts_model_id"; value = s.ttsModelId })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "tts_api_url"; value = s.ttsApiUrl })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "provider_preset"; value = s.providerPreset })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "llm_test_passed"; value = if (s.llmTestPassed) "true" else "false" })
-            gameDao.saveConfig(UserConfigEntity().apply { key = "tts_test_passed"; value = if (s.ttsTestPassed) "true" else "false" })
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                gameDao.saveConfig(UserConfigEntity().apply { key = "llm_api_key"; value = s.llmApiKey })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "llm_model_id"; value = s.llmModelId })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "llm_api_url"; value = s.llmApiUrl })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "tts_api_key"; value = s.ttsApiKey })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "tts_model_id"; value = s.ttsModelId })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "tts_api_url"; value = s.ttsApiUrl })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "provider_preset"; value = s.providerPreset })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "llm_test_passed"; value = if (s.llmTestPassed) "true" else "false" })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "tts_test_passed"; value = if (s.ttsTestPassed) "true" else "false" })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "llm_test_signature"; value = s.llmVerifiedSignature })
+                gameDao.saveConfig(UserConfigEntity().apply { key = "tts_test_signature"; value = s.ttsVerifiedSignature })
+            }
+            onComplete(true)
         }
         return true
     }
 
     /** 重置 LLM 配置为默认值 */
     fun resetLlmDefaults() {
-        _config.value = _config.value.copy(
-            llmModelId = ApiConfig.DEFAULT_LLM_MODEL_ID,
-            llmApiUrl = ApiConfig.DEFAULT_LLM_API_URL,
-            providerPreset = "custom"
-        )
+        updateField {
+            copy(
+                llmModelId = ApiConfig.DEFAULT_LLM_MODEL_ID,
+                llmApiUrl = ApiConfig.DEFAULT_LLM_API_URL,
+                providerPreset = "custom"
+            )
+        }
     }
 
     /** 重置 TTS 配置为默认值 */
     fun resetTtsDefaults() {
-        _config.value = _config.value.copy(
-            ttsModelId = ApiConfig.DEFAULT_TTS_MODEL_ID,
-            ttsApiUrl = ApiConfig.DEFAULT_TTS_API_URL
-        )
+        updateField {
+            copy(
+                ttsModelId = ApiConfig.DEFAULT_TTS_MODEL_ID,
+                ttsApiUrl = ApiConfig.DEFAULT_TTS_API_URL
+            )
+        }
     }
 
     // ========== LLM 测试 ==========
 
     fun testLLM() {
-        val s = _config.value
+        val s = normalize(_config.value)
+        _config.value = s
         if (s.llmApiKey.isBlank()) {
             _config.value = s.copy(llmTestResult = TestResult.Error("请先填写 LLM API Key"))
             return
         }
+        val signature = ApiConfig.configSignature(s.llmApiKey, s.llmModelId, s.llmApiUrl)
         _config.value = s.copy(llmTestResult = TestResult.Testing)
         applyToApiConfig(s)
 
@@ -217,15 +258,24 @@ class SettingsViewModel @Inject constructor(
                 val response = withContext(Dispatchers.IO) {
                     llmClient.chat("You are a helpful assistant.", "Reply with exactly: Hello")
                 }
-                _config.value = _config.value.copy(llmTestResult = TestResult.Success(response.take(200)), llmTestPassed = true)
+                val current = _config.value
+                if (ApiConfig.configSignature(current.llmApiKey, current.llmModelId, current.llmApiUrl) != signature) return@launch
+                _config.value = current.copy(
+                    llmTestResult = TestResult.Success(response.take(200)),
+                    llmTestPassed = true,
+                    llmVerifiedSignature = signature
+                )
                 apiConfig.setTestPassed(true)
-                saveTestStatus("llm_test_passed", true)
+                apiConfig.setLlmVerifiedSignature(signature)
+                saveTestStatus("llm_test", true, signature)
             } catch (e: Exception) {
+                val current = _config.value
+                if (ApiConfig.configSignature(current.llmApiKey, current.llmModelId, current.llmApiUrl) != signature) return@launch
                 val raw = e.message ?: "未知错误"
                 val msg = "连接失败：${raw.take(150)}"
-                _config.value = _config.value.copy(llmTestResult = TestResult.Error(msg), llmTestPassed = false)
+                _config.value = current.copy(llmTestResult = TestResult.Error(msg), llmTestPassed = false, llmVerifiedSignature = "")
                 apiConfig.setTestPassed(false)
-                saveTestStatus("llm_test_passed", false)
+                saveTestStatus("llm_test", false, "")
             }
         }
     }
@@ -233,11 +283,13 @@ class SettingsViewModel @Inject constructor(
     // ========== TTS 测试 ==========
 
     fun testTTS() {
-        val s = _config.value
+        val s = normalize(_config.value)
+        _config.value = s
         if (s.ttsApiKey.isBlank()) {
             _config.value = s.copy(ttsTestResult = TestResult.Error("请先填写 TTS API Key"))
             return
         }
+        val signature = ApiConfig.configSignature(s.ttsApiKey, s.ttsModelId, s.ttsApiUrl)
         _config.value = s.copy(ttsTestResult = TestResult.Testing)
         applyToApiConfig(s)
 
@@ -246,30 +298,51 @@ class SettingsViewModel @Inject constructor(
                 val result = withContext(Dispatchers.IO) {
                     ttsClient.synthesize("测试", "mimo_default")
                 }
-                if (result != null && result.isNotEmpty()) {
-                    _config.value = _config.value.copy(ttsTestResult = TestResult.Success("TTS 连接成功，音频 ${result.size} 字节"), ttsTestPassed = true)
+                val current = _config.value
+                if (ApiConfig.configSignature(current.ttsApiKey, current.ttsModelId, current.ttsApiUrl) != signature) return@launch
+                if (looksLikeAudio(result)) {
+                    _config.value = current.copy(
+                        ttsTestResult = TestResult.Success("TTS 连接成功，音频 ${result!!.size} 字节"),
+                        ttsTestPassed = true,
+                        ttsVerifiedSignature = signature
+                    )
                     apiConfig.setTtsTestPassed(true)
-                    saveTestStatus("tts_test_passed", true)
+                    apiConfig.setTtsVerifiedSignature(signature)
+                    saveTestStatus("tts_test", true, signature)
                 } else {
-                    _config.value = _config.value.copy(ttsTestResult = TestResult.Error("TTS 返回空数据"), ttsTestPassed = false)
+                    _config.value = current.copy(ttsTestResult = TestResult.Error("TTS 未返回可识别音频"), ttsTestPassed = false, ttsVerifiedSignature = "")
                     apiConfig.setTtsTestPassed(false)
-                    saveTestStatus("tts_test_passed", false)
+                    saveTestStatus("tts_test", false, "")
                 }
             } catch (e: Exception) {
+                val current = _config.value
+                if (ApiConfig.configSignature(current.ttsApiKey, current.ttsModelId, current.ttsApiUrl) != signature) return@launch
                 val raw = e.message ?: "未知错误"
-                _config.value = _config.value.copy(ttsTestResult = TestResult.Error(raw.take(150)), ttsTestPassed = false)
+                _config.value = current.copy(ttsTestResult = TestResult.Error(raw.take(150)), ttsTestPassed = false, ttsVerifiedSignature = "")
                 apiConfig.setTtsTestPassed(false)
-                saveTestStatus("tts_test_passed", false)
+                saveTestStatus("tts_test", false, "")
             }
         }
     }
 
+    private fun looksLikeAudio(data: ByteArray?): Boolean {
+        if (data == null || data.size < 12) return false
+        val header = String(data, 0, 4, Charsets.US_ASCII)
+        val format = String(data, 4, 4, Charsets.US_ASCII)
+        return header == "RIFF" || header == "OggS" || header == "fLaC" || header == "ID3" ||
+                format == "ftyp" || (data[0].toInt() and 0xFF == 0xFF && data[1].toInt() and 0xE0 == 0xE0)
+    }
+
     /** 持久化测试状态到 Room */
-    private fun saveTestStatus(key: String, passed: Boolean) {
+    private fun saveTestStatus(prefix: String, passed: Boolean, signature: String) {
         viewModelScope.launch(Dispatchers.IO) {
             gameDao.saveConfig(UserConfigEntity().apply {
-                this.key = key
-                this.value = if (passed) "true" else "false"
+                key = "${prefix}_passed"
+                value = if (passed) "true" else "false"
+            })
+            gameDao.saveConfig(UserConfigEntity().apply {
+                key = "${prefix}_signature"
+                value = signature
             })
         }
     }
@@ -283,6 +356,8 @@ class SettingsViewModel @Inject constructor(
         apiConfig.setTtsApiUrl(s.ttsApiUrl.ifBlank { ApiConfig.DEFAULT_TTS_API_URL })
         apiConfig.setTestPassed(s.llmTestPassed)
         apiConfig.setTtsTestPassed(s.ttsTestPassed)
+        apiConfig.setLlmVerifiedSignature(s.llmVerifiedSignature)
+        apiConfig.setTtsVerifiedSignature(s.ttsVerifiedSignature)
     }
 }
 
@@ -302,6 +377,8 @@ data class SettingsFormState(
     val ttsApiUrl: String = ApiConfig.DEFAULT_TTS_API_URL,
     val llmTestPassed: Boolean = false,
     val ttsTestPassed: Boolean = false,
+    val llmVerifiedSignature: String = "",
+    val ttsVerifiedSignature: String = "",
     /** 服务商模板：alibaba / mimo / custom */
     val providerPreset: String = "custom",
     /** 自动获取到的可选模型 ID 列表 */

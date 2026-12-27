@@ -39,6 +39,13 @@ public class GameEngine {
      * @return 游戏状态
      */
     public GameState newGame(BoardConfig boardConfig, int humanPlayerIndex, Role humanRole) {
+        if (boardConfig == null) throw new IllegalArgumentException("BoardConfig 不能为空");
+        if (humanPlayerIndex < 0 || humanPlayerIndex > boardConfig.getTotalPlayers()) {
+            throw new IllegalArgumentException("真人座位号越界: " + humanPlayerIndex);
+        }
+        if (humanRole != null && humanPlayerIndex == 0) {
+            throw new IllegalArgumentException("观战模式不能指定真人角色");
+        }
         this.state = new GameState();
         state.setBoardConfig(boardConfig);
         state.setCurrentRound(1);
@@ -163,18 +170,25 @@ public class GameEngine {
     public RuleEngine.NightResult resolveNight() {
         RuleEngine.NightResult result = ruleEngine.resolveNight(state);
 
-        // 检查游戏是否结束
-        String winner = ruleEngine.checkWinner(state);
-        if (winner != null) {
-            state.setWinner(winner);
-            state.setCurrentPhase(GameState.Phase.GAME_OVER);
-            state.setFinishedAt(System.currentTimeMillis());
-        }
-
         // 重置夜晚目标
         state.resetNightTargets();
 
         return result;
+    }
+
+    public boolean tryFinalizeGameOver() {
+        if (state.getWinner() != null) {
+            if (state.getCurrentPhase() != GameState.Phase.LAST_WORDS) {
+                state.setCurrentPhase(GameState.Phase.GAME_OVER);
+            }
+            return true;
+        }
+        String winner = ruleEngine.checkWinner(state);
+        if (winner == null) return false;
+        state.setWinner(winner);
+        state.setFinishedAt(System.currentTimeMillis());
+        state.setCurrentPhase(GameState.Phase.GAME_OVER);
+        return true;
     }
 
     // ========== 投票 ==========
@@ -224,13 +238,6 @@ public class GameEngine {
             }
         }
 
-        // 检查游戏结束
-        String winner = ruleEngine.checkWinner(state);
-        if (winner != null) {
-            state.setWinner(winner);
-            state.setCurrentPhase(GameState.Phase.GAME_OVER);
-            state.setFinishedAt(System.currentTimeMillis());
-        }
 
         return result;
     }
@@ -278,13 +285,6 @@ public class GameEngine {
             stateMachine.setPkTied(false);
         }
 
-        // 检查游戏结束
-        String winner = ruleEngine.checkWinner(state);
-        if (winner != null) {
-            state.setWinner(winner);
-            state.setCurrentPhase(GameState.Phase.GAME_OVER);
-            state.setFinishedAt(System.currentTimeMillis());
-        }
 
         return result;
     }
@@ -303,13 +303,6 @@ public class GameEngine {
      */
     public void hunterShoot(int hunterIndex, int targetIndex) {
         nightHandler.processHunterShoot(state, hunterIndex, targetIndex);
-
-        String winner = ruleEngine.checkWinner(state);
-        if (winner != null) {
-            state.setWinner(winner);
-            state.setCurrentPhase(GameState.Phase.GAME_OVER);
-            state.setFinishedAt(System.currentTimeMillis());
-        }
     }
 
     // ========== 狼王带走一人 ==========
@@ -337,13 +330,6 @@ public class GameEngine {
         target.setDiedReason("alphaKilled");
         wolfKing.setWolfKingTookSomeone(true);
 
-        // 检查游戏结束
-        String winner = ruleEngine.checkWinner(state);
-        if (winner != null) {
-            state.setWinner(winner);
-            state.setCurrentPhase(GameState.Phase.GAME_OVER);
-            state.setFinishedAt(System.currentTimeMillis());
-        }
 
         return true;
     }
@@ -369,31 +355,26 @@ public class GameEngine {
      * 设置警长（同时更新 Player 的 isPolice/hasPoliceBadge 字段）
      */
     public void setPoliceChief(int playerIndex) {
-        // 先清除旧警长
-        clearPoliceChief();
-        state.setPoliceChief(playerIndex);
-        // 有新警长则警徽未被撕毁
-        state.setPoliceBadgeDestroyed(false);
-        Player chief = findPlayer(playerIndex);
-        if (chief != null) {
-            chief.setPolice(true);
-            chief.setHasPoliceBadge(true);
+        requirePoliceBoard();
+        if (state.isPoliceBadgeDestroyed()) {
+            throw new IllegalStateException("警徽已撕毁，本局不能再设立警长");
         }
+        Player chief = findPlayer(playerIndex);
+        if (chief == null || !chief.isAlive()) {
+            throw new IllegalArgumentException("警长必须是存活的玩家: " + playerIndex);
+        }
+        clearChiefFlags();
+        state.setPoliceChief(playerIndex);
+        chief.setPolice(true);
+        chief.setHasPoliceBadge(true);
     }
 
     /**
      * 清除警长（撕毁警徽或警长死亡）
      */
     public void clearPoliceChief() {
-        Integer oldChief = state.getPoliceChief();
-        if (oldChief != null) {
-            Player p = findPlayer(oldChief);
-            if (p != null) {
-                p.setPolice(false);
-                p.setHasPoliceBadge(false);
-            }
-        }
-        state.setPoliceChief(null);
+        requirePoliceBoard();
+        clearChiefFlags();
         state.setPoliceBadgeDestroyed(true);
     }
 
@@ -401,9 +382,34 @@ public class GameEngine {
      * 转移警徽给指定玩家
      */
     public void transferPoliceBadge(int targetIndex) {
-        clearPoliceChief();
-        state.setPoliceBadgeDestroyed(false); // 转移不算撕毁
+        requirePoliceBoard();
+        if (state.isPoliceBadgeDestroyed()) {
+            throw new IllegalStateException("警徽已撕毁，不能转移");
+        }
+        Integer currentChief = state.getPoliceChief();
+        Player deadChief = currentChief == null ? null : findPlayer(currentChief);
+        if (deadChief == null || deadChief.isAlive()) {
+            throw new IllegalStateException("只有已死亡的现任警长可以移交警徽");
+        }
         setPoliceChief(targetIndex);
+    }
+
+    private void requirePoliceBoard() {
+        if (state.getBoardConfig() == null || state.getBoardConfig().getTotalPlayers() != 12) {
+            throw new IllegalStateException("仅12人局支持警长");
+        }
+    }
+
+    private void clearChiefFlags() {
+        Integer oldChief = state.getPoliceChief();
+        if (oldChief != null) {
+            Player player = findPlayer(oldChief);
+            if (player != null) {
+                player.setPolice(false);
+                player.setHasPoliceBadge(false);
+            }
+        }
+        state.setPoliceChief(null);
     }
 
     /**
@@ -502,16 +508,6 @@ public class GameEngine {
         state.setWolfExploded(true);
         state.setExplodedWolfIndex(wolfIndex);
 
-        // 检查游戏结束
-        String winner = ruleEngine.checkWinner(state);
-        if (winner != null) {
-            state.setWinner(winner);
-            state.setCurrentPhase(GameState.Phase.GAME_OVER);
-            state.setFinishedAt(System.currentTimeMillis());
-        }
-
-        // 重置夜晚目标
-        state.resetNightTargets();
 
         return true;
     }

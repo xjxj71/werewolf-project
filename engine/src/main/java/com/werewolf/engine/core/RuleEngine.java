@@ -6,9 +6,7 @@ import com.werewolf.engine.model.Role;
 import com.werewolf.engine.model.VoteRecord;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 规则引擎
@@ -60,6 +58,10 @@ public class RuleEngine {
     public boolean canWitchSave(GameState state, int witchIndex, int targetIndex) {
         if (state == null) return false;
 
+        Player target = findPlayer(state, targetIndex);
+        if (target == null || !target.isAlive()) return false;
+        if (state.getWolfKillTarget() == null || state.getWolfKillTarget() != targetIndex) return false;
+
         // 解药已使用
         if (state.isWitchSaveUsed()) {
             return false;
@@ -101,10 +103,9 @@ public class RuleEngine {
         if (state == null) return false;
 
         Integer lastTarget = state.getGuardLastTarget();
-        if (lastTarget != null && lastTarget == targetIndex) {
-            return false;
-        }
-        return true;
+        Integer currentTarget = state.getGuardCurrentTarget();
+        return (lastTarget == null || lastTarget != targetIndex)
+                && (currentTarget == null || currentTarget != targetIndex);
     }
 
     /**
@@ -119,7 +120,7 @@ public class RuleEngine {
         if (state == null) return false;
 
         Player hunter = findPlayer(state, hunterIndex);
-        if (hunter == null || hunter.isAlive()) {
+        if (hunter == null || hunter.getRole() != Role.HUNTER || hunter.isAlive()) {
             return false;
         }
 
@@ -152,7 +153,7 @@ public class RuleEngine {
         if (state == null) return false;
 
         Player idiot = findPlayer(state, idiotIndex);
-        if (idiot == null || idiot.isAlive()) {
+        if (idiot == null || idiot.getRole() != Role.IDIOT || idiot.isAlive()) {
             return false;
         }
 
@@ -171,10 +172,8 @@ public class RuleEngine {
         if (wolfKing.getRole() != Role.WOLF_KING) return false;
         if (wolfKing.isAlive()) return false;
         if (wolfKing.isWolfKingTookSomeone()) return false;
-        // 被毒杀不能带走人
-        if ("poisoned".equals(wolfKing.getDiedReason())) return false;
-        // 被投票出局、被猎人射杀、自爆 都可以带走人
-        return true;
+        String diedReason = wolfKing.getDiedReason();
+        return diedReason != null && !"poisoned".equals(diedReason) && !"exploded".equals(diedReason);
     }
 
     /**
@@ -230,7 +229,7 @@ public class RuleEngine {
         int round = state.getCurrentRound();
 
         Integer wolfTarget = state.getWolfKillTarget();
-        Integer guardTarget = state.getGuardLastTarget();
+        Integer guardTarget = state.getGuardCurrentTarget();
         Integer witchSaveTarget = state.getWitchSaveTarget();
         Integer witchPoisonTarget = state.getWitchPoisonTarget();
 
@@ -320,48 +319,12 @@ public class RuleEngine {
      * @return 最高票玩家列表（可能多人平票）
      */
     public List<Player> getVotedOut(GameState state, List<VoteRecord> votes) {
-        if (state == null || votes == null || votes.isEmpty()) {
-            return new ArrayList<>();
+        if (state == null) return new ArrayList<>();
+        Player chief = null;
+        if (state.getPoliceChief() != null) {
+            chief = findPlayer(state, state.getPoliceChief());
         }
-
-        Map<Integer, Double> voteCount = new HashMap<>();
-
-        for (VoteRecord vote : votes) {
-            Integer targetIdx = vote.getTargetIndex();
-            if (targetIdx == null) {
-                // 弃权
-                continue;
-            }
-
-            // 警长票 1.5 票
-            double weight = vote.isPoliceVote() ? 1.5 : 1.0;
-            voteCount.merge(targetIdx, weight, Double::sum);
-        }
-
-        if (voteCount.isEmpty()) {
-            return new ArrayList<>();
-        }
-
-        // 找最高票
-        double maxVotes = 0;
-        for (double count : voteCount.values()) {
-            if (count > maxVotes) {
-                maxVotes = count;
-            }
-        }
-
-        // 收集所有最高票玩家
-        List<Player> topCandidates = new ArrayList<>();
-        for (Map.Entry<Integer, Double> entry : voteCount.entrySet()) {
-            if (entry.getValue() == maxVotes) {
-                Player player = findPlayer(state, entry.getKey());
-                if (player != null) {
-                    topCandidates.add(player);
-                }
-            }
-        }
-
-        return topCandidates;
+        return new VoteSystem().tallyVotes(votes, chief, state.getAlivePlayers()).getTopCandidates();
     }
 
     // ========== 私有辅助方法 ==========

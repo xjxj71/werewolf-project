@@ -51,10 +51,10 @@ public class StateMachineBadgeTest {
     }
 
     @Test
-    public void transferPoliceBadgeMovesFlagsAndResetsDestroyed() {
+    public void transferPoliceBadgeMovesFlags() {
         GameEngine engine = freshEngine();
         engine.setPoliceChief(3);
-        engine.clearPoliceChief(); // 撕毁后再转移
+        engine.getState().getPlayers().get(2).setAlive(false);
 
         engine.transferPoliceBadge(5);
 
@@ -63,6 +63,15 @@ public class StateMachineBadgeTest {
         assertFalse(state.isPoliceBadgeDestroyed());
         assertTrue(state.getPlayers().get(4).isHasPoliceBadge());
         assertFalse(state.getPlayers().get(2).isHasPoliceBadge());
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void destroyedPoliceBadgeCannotBeTransferredAgain() {
+        GameEngine engine = freshEngine();
+        engine.setPoliceChief(3);
+        engine.clearPoliceChief();
+
+        engine.transferPoliceBadge(5);
     }
 
     // ========== 状态机 ==========

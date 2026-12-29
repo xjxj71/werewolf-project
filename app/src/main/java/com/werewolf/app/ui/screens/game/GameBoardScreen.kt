@@ -407,13 +407,11 @@ fun GameBoardContent(
         ) {
             val deadPlayer = state.deadThisRound.firstOrNull()
             val isHumanDead = deadPlayer?.isHuman == true && state.needsInput
-            val lastMsg = if (isHumanDead) null else state.messages.lastOrNull {
-                deadPlayer?.name?.let { name -> it.sender.contains(name) } == true
-            }
             LastWordsOverlay(
                 visible = true,
                 player = deadPlayer,
-                lastWords = lastMsg?.content ?: "",
+                lastWords = state.lastWordsContent ?: "",
+                isGenerating = state.lastWordsGenerating,
                 isHumanInput = isHumanDead,
                 onSubmitLastWords = if (isHumanDead) { words -> onSendMessage(words) } else null,
                 onContinue = null

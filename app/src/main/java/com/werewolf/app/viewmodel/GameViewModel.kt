@@ -43,6 +43,8 @@ sealed class GameUiState {
         val hasGuard: Boolean = true
     ) : GameUiState()
 
+    data class StartError(val message: String) : GameUiState()
+
     data class Playing(
         val round: Int = 1,
         val phase: GameState.Phase = GameState.Phase.WOLF_NIGHT,
@@ -82,7 +84,11 @@ sealed class GameUiState {
         /** 当前是否正在播放玩家语音 */
         val isTtsPlaying: Boolean = false,
         /** 对局播放倍速（1.0/1.5/2.0/3.0），只影响语音播放和流程节奏 */
-        val playbackSpeed: Float = 1.0f
+        val playbackSpeed: Float = 1.0f,
+        /** 当前出局玩家遗言内容（AI 生成完成后或真人提交后写入） */
+        val lastWordsContent: String? = null,
+        /** AI 遗言是否正在生成中 */
+        val lastWordsGenerating: Boolean = false
     ) : GameUiState()
 
     data class GameOver(
@@ -313,7 +319,7 @@ class GameViewModel @Inject constructor(
                 gameLoop()
             } catch (e: Exception) {
                 Log.e("GameVM", "startGame 失败: ${e.message}", e)
-                _uiState.value = GameUiState.Idle
+                _uiState.value = GameUiState.StartError(message = e.message ?: "开局失败，请稍后重试")
             }
         }
     }
@@ -844,9 +850,13 @@ class GameViewModel @Inject constructor(
             val player = dead[lastWordsCursor]
             lastWordsCursor++
             val currentDead = listOf(player.toPlayerInfo())
-            updatePlayingState(deadThisRound = currentDead)
 
             if (player.isHuman) {
+                updatePlayingState(
+                    deadThisRound = currentDead,
+                    lastWordsContent = null,
+                    lastWordsGenerating = false
+                )
                 awaitSpeechIdle()
                 addSystemMessage("💀", "${player.playerIndex}号 你已死亡，请发表遗言")
                 waitingForHuman = true
@@ -854,7 +864,9 @@ class GameViewModel @Inject constructor(
                 updatePlayingState(
                     needsInput = true,
                     inputPrompt = "发表你的遗言（遗言结束后你将无法参与后续操作）",
-                    deadThisRound = currentDead
+                    deadThisRound = currentDead,
+                    lastWordsContent = null,
+                    lastWordsGenerating = false
                 )
                 return
             }
@@ -863,6 +875,14 @@ class GameViewModel @Inject constructor(
             val name = persona?.name ?: "${player.playerIndex}号"
             addSystemMessage("💀", "${player.playerIndex}号 $name 发表遗言")
             if (persona != null) {
+                // 等上一位遗言播报完再切到下一位，避免生成状态覆盖仍在播放的遗言
+                awaitSpeechIdle()
+                // 下一位死者开始前清空上一位遗言，再标记正在生成
+                updatePlayingState(
+                    deadThisRound = currentDead,
+                    lastWordsContent = null,
+                    lastWordsGenerating = true
+                )
                 val startMs = System.currentTimeMillis()
                 val historySnapshot = recentConversation(10)
                 var content = "我...不知道该说什么..."
@@ -880,13 +900,25 @@ class GameViewModel @Inject constructor(
                 val elapsed = System.currentTimeMillis() - startMs
                 recordSpeechTime(player.playerIndex, elapsed)
                 gameRecorder.recordSpeech(state.currentRound, player.playerIndex, content, player.personaId, true, "last_words")
+                updatePlayingState(
+                    deadThisRound = currentDead,
+                    lastWordsContent = content,
+                    lastWordsGenerating = false
+                )
                 enqueueSpokenMessage(chatSender(player), persona.emoji, content, persona.voiceId, durationMs = elapsed)
+            } else {
+                updatePlayingState(
+                    deadThisRound = currentDead,
+                    lastWordsContent = "我...不知道该说什么...",
+                    lastWordsGenerating = false
+                )
             }
         }
 
         awaitSpeechIdle()
         lastWordsCursor = 0
         engine.advancePhase()
+        updatePlayingState(lastWordsContent = null, lastWordsGenerating = false)
     }
 
     /**
@@ -903,7 +935,7 @@ class GameViewModel @Inject constructor(
             addChatMessage(chatSender(human), emoji, content, isMe = true, durationMs = elapsed)
             gameRecorder.recordSpeech(engine.state.currentRound, human.playerIndex, content, human.personaId, false, "last_words")
             waitingForHuman = false
-            updatePlayingState(needsInput = false)
+            updatePlayingState(needsInput = false, lastWordsContent = content, lastWordsGenerating = false)
 
             resumeGameLoop()
         }
@@ -2456,17 +2488,24 @@ class GameViewModel @Inject constructor(
         inputPrompt: String = "",
         isProcessing: Boolean = false,
         votableTargets: List<PlayerInfo> = emptyList(),
-        deadThisRound: List<PlayerInfo> = emptyList(),
+        deadThisRound: List<PlayerInfo>? = null,
         nightTarget: Int? = null,
         seerResult: String? = null,
         currentSpeaker: Int? = null,
         needsBadgeSelect: Boolean = false,
         badgeTargets: List<Int> = emptyList(),
         needsHunterShoot: Boolean = false,
-        needsWolfKingTake: Boolean = false
+        needsWolfKingTake: Boolean = false,
+        lastWordsContent: String? = (_uiState.value as? GameUiState.Playing)?.lastWordsContent,
+        lastWordsGenerating: Boolean = (_uiState.value as? GameUiState.Playing)?.lastWordsGenerating ?: false
     ) {
         val state = engine.state ?: return
         val human = state.players.firstOrNull { it.isHuman }
+        // 整体构造 Playing 时保留遗言字段与遗言阶段的死者列表，避免无参 updatePlayingState() 把它们清空
+        val resolvedDeadThisRound = deadThisRound
+            ?: (if (state.currentPhase == GameState.Phase.LAST_WORDS) {
+                (_uiState.value as? GameUiState.Playing)?.deadThisRound.orEmpty()
+            } else emptyList())
         _uiState.value = GameUiState.Playing(
             round = state.currentRound,
             phase = state.currentPhase,
@@ -2487,7 +2526,7 @@ class GameViewModel @Inject constructor(
                 else inputPrompt,
             isProcessing = isProcessing,
             votableTargets = votableTargets,
-            deadThisRound = deadThisRound,
+            deadThisRound = resolvedDeadThisRound,
             currentSpeaker = currentSpeaker,
             needsSpeechOrderSelect = needsSpeechOrderSelect,
             needsBadgeSelect = needsBadgeSelect,
@@ -2501,7 +2540,9 @@ class GameViewModel @Inject constructor(
             spectatorPerspective = spectatorPerspective,
             isSpectator = isSpectatorGame,
             isTtsPlaying = isTtsPlayingFlag,
-            playbackSpeed = playbackSpeed
+            playbackSpeed = playbackSpeed,
+            lastWordsContent = lastWordsContent,
+            lastWordsGenerating = lastWordsGenerating
         )
     }
 

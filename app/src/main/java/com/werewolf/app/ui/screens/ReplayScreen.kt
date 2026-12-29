@@ -16,10 +16,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -51,9 +53,11 @@ fun ReplayScreen(
     val sessionInfo by viewModel.sessionInfo.collectAsState()
     val players by viewModel.players.collectAsState()
     val rounds by viewModel.rounds.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
+    val error by viewModel.error.collectAsState()
     var selectedRound by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) { viewModel.loadReplay(gameId) }
+    LaunchedEffect(gameId) { viewModel.loadReplay(gameId) }
 
     Column(
         modifier = Modifier
@@ -78,18 +82,63 @@ fun ReplayScreen(
             Spacer(modifier = Modifier.padding(24.dp))
         }
 
-        if (sessionInfo == null && rounds.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("加载中...", style = MaterialTheme.typography.bodyMedium)
+        when {
+            isLoading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("加载回放中…", style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
-        } else {
+            error != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("回放加载失败", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            error ?: "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Button(onClick = { viewModel.loadReplay(gameId) }) {
+                            Text("重试")
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedButton(onClick = onBack) {
+                            Text("返回")
+                        }
+                    }
+                }
+            }
+            sessionInfo == null && rounds.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("未找到该对局", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(24.dp))
+                        OutlinedButton(onClick = onBack) {
+                            Text("返回")
+                        }
+                    }
+                }
+            }
+            else -> {
             sessionInfo?.let { info ->
                 GlassCard(
                     modifier = Modifier
@@ -286,4 +335,5 @@ fun ReplayScreen(
             }
         }
     }
+}
 }

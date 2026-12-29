@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +54,8 @@ fun GameStatsScreen(
     val selectedMode by viewModel.selectedMode.collectAsState()
     val humanTotal by viewModel.humanTotal.collectAsState()
     val spectatorTotal by viewModel.spectatorTotal.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
+    val error by viewModel.error.collectAsState()
 
     Scaffold(
         topBar = {
@@ -87,26 +91,64 @@ fun GameStatsScreen(
                 )
             }
 
-            if (results.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            if (selectedMode == "human") "还没有真人对战记录" else "还没有观战记录",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            if (selectedMode == "human") "去玩一局吧" else "去观战一局吧",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            when {
+                isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "加载统计中…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-            } else {
-                LazyColumn(
+                error != null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                error ?: "统计数据加载失败",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(onClick = { viewModel.refresh() }) {
+                                Text("重试")
+                            }
+                        }
+                    }
+                }
+                !isLoading && error == null && results.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                if (selectedMode == "human") "还没有真人对战记录" else "还没有观战记录",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                if (selectedMode == "human") "去玩一局吧" else "去观战一局吧",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(16.dp),
@@ -159,7 +201,7 @@ fun GameStatsScreen(
                                 modifier = Modifier.padding(top = 4.dp)
                             )
                         }
-                        items(stats.byRole.toList()) { (roleName, pair) ->
+                        items(stats.byRole.toList(), key = { it.first }) { (roleName, pair) ->
                             val (total, wins) = pair
                             val roleWinRate = if (total > 0) wins.toFloat() / total else 0f
                             GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -203,7 +245,7 @@ fun GameStatsScreen(
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
-                    items(results) { stat ->
+                    items(results, key = { it.id }) { stat ->
                         GlassCard(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -248,4 +290,5 @@ fun GameStatsScreen(
             }
         }
     }
+}
 }

@@ -3,10 +3,19 @@ package com.werewolf.app.ui.screens.game
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -14,6 +23,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.werewolf.app.viewmodel.GameUiState
 import com.werewolf.app.viewmodel.GameViewModel
@@ -36,6 +47,8 @@ fun GameScreen(
     // 游戏启动：Idle/Configuring 状态时开始游戏
     if (uiState is GameUiState.Idle || uiState is GameUiState.Configuring) {
         LaunchedEffect(Unit) {
+            // StartError 重试会直接进入 Configuring，此处只在 Idle 时自动开局，避免重复 startGame
+            if (uiState !is GameUiState.Idle) return@LaunchedEffect
             if (isContinue) {
                 // 读档失败（存档损坏/为空）时不要在加载圈里卡死，直接回首页
                 if (!viewModel.continueGame()) {
@@ -46,7 +59,19 @@ fun GameScreen(
             }
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "正在准备对局…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                OutlinedButton(onClick = onBackToMenu) {
+                    Text("返回")
+                }
+            }
         }
         return
     }
@@ -132,7 +157,65 @@ fun GameScreen(
                     onPlayAgain = { onPlayAgain(viewModel.getLastBoardSize()) }
                 )
             }
-            else -> {}
+            is GameUiState.StartError -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "开局失败",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Button(
+                        onClick = {
+                            viewModel.startGame(
+                                boardSize, hasGuard, humanSeatIndex, humanRoleName, spectatorPerspective
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("重试")
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onBackToMenu,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("返回首页")
+                    }
+                }
+            }
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "对局状态异常，暂时无法显示",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OutlinedButton(onClick = onBackToMenu) {
+                        Text("返回首页")
+                    }
+                }
+            }
         }
     }
 }

@@ -42,27 +42,32 @@ class SettingsViewModel @Inject constructor(
 
     private fun loadFromRoom() {
         viewModelScope.launch(Dispatchers.IO) {
-            val llmTestPassed = gameDao.getConfig("llm_test_passed") == "true"
-            val ttsTestPassed = gameDao.getConfig("tts_test_passed") == "true"
-            val llmUrl = gameDao.getConfig("llm_api_url") ?: ApiConfig.DEFAULT_LLM_API_URL
-            val ttsUrl = gameDao.getConfig("tts_api_url") ?: ApiConfig.DEFAULT_TTS_API_URL
-            val preset = gameDao.getConfig("provider_preset") ?: inferPreset(llmUrl, ttsUrl)
-            val saved = SettingsFormState(
-                llmApiKey = gameDao.getConfig("llm_api_key") ?: "",
-                llmModelId = gameDao.getConfig("llm_model_id") ?: ApiConfig.DEFAULT_LLM_MODEL_ID,
-                llmApiUrl = llmUrl,
-                ttsApiKey = gameDao.getConfig("tts_api_key") ?: "",
-                ttsModelId = gameDao.getConfig("tts_model_id") ?: ApiConfig.DEFAULT_TTS_MODEL_ID,
-                ttsApiUrl = ttsUrl,
-                llmTestPassed = llmTestPassed,
-                ttsTestPassed = ttsTestPassed,
-                llmVerifiedSignature = gameDao.getConfig("llm_test_signature") ?: "",
-                ttsVerifiedSignature = gameDao.getConfig("tts_test_signature") ?: "",
-                providerPreset = preset
-            )
-            val normalized = normalize(saved)
-            _config.value = normalized
-            applyToApiConfig(normalized)
+            try {
+                val llmTestPassed = gameDao.getConfig("llm_test_passed") == "true"
+                val ttsTestPassed = gameDao.getConfig("tts_test_passed") == "true"
+                val llmUrl = gameDao.getConfig("llm_api_url") ?: ApiConfig.DEFAULT_LLM_API_URL
+                val ttsUrl = gameDao.getConfig("tts_api_url") ?: ApiConfig.DEFAULT_TTS_API_URL
+                val preset = gameDao.getConfig("provider_preset") ?: inferPreset(llmUrl, ttsUrl)
+                val saved = SettingsFormState(
+                    llmApiKey = gameDao.getConfig("llm_api_key") ?: "",
+                    llmModelId = gameDao.getConfig("llm_model_id") ?: ApiConfig.DEFAULT_LLM_MODEL_ID,
+                    llmApiUrl = llmUrl,
+                    ttsApiKey = gameDao.getConfig("tts_api_key") ?: "",
+                    ttsModelId = gameDao.getConfig("tts_model_id") ?: ApiConfig.DEFAULT_TTS_MODEL_ID,
+                    ttsApiUrl = ttsUrl,
+                    llmTestPassed = llmTestPassed,
+                    ttsTestPassed = ttsTestPassed,
+                    llmVerifiedSignature = gameDao.getConfig("llm_test_signature") ?: "",
+                    ttsVerifiedSignature = gameDao.getConfig("tts_test_signature") ?: "",
+                    providerPreset = preset
+                )
+                val normalized = normalize(saved)
+                _config.value = normalized.copy(isLoading = false)
+                applyToApiConfig(normalized)
+            } catch (e: Exception) {
+                // 读取失败也要结束加载态，避免页面一直转圈；同时保留默认 isLoading=false 让用户能直接退出
+                _config.value = _config.value.copy(isLoading = false)
+            }
         }
     }
 
@@ -401,5 +406,7 @@ data class SettingsFormState(
     val ttsModelsLoading: Boolean = false,
     val ttsModelsHint: String? = null,
     val llmTestResult: TestResult = TestResult.None,
-    val ttsTestResult: TestResult = TestResult.None
+    val ttsTestResult: TestResult = TestResult.None,
+    /** 初次从 Room 读取配置中，完成前不展示可编辑表单 */
+    val isLoading: Boolean = true
 )

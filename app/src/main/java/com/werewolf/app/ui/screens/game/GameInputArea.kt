@@ -85,9 +85,6 @@ fun GameInputArea(
             state.phase == GameState.Phase.PK_SPEECH && state.needsInput -> {
                 SpeechInput(onSendMessage = onSendMessage)
             }
-            (state.phase == GameState.Phase.LAST_WORDS) && state.needsInput -> {
-                SpeechInput(onSendMessage = onSendMessage)
-            }
             // 女巫有专属面板；猎枪/狼王有专属弹窗
             state.needsInput && isNightPhase &&
                     state.phase != GameState.Phase.WITCH_NIGHT &&

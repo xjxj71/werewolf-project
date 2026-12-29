@@ -28,15 +28,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -63,28 +60,25 @@ fun GameOverScreen(
     onPlayAgain: () -> Unit
 ) {
     val extra = WerewolfTheme.extraColors
-    val goodPlayers = players.filter { it.role.camp != "wolf" }
-    val wolfPlayers = players.filter { it.role.camp == "wolf" }
+    val goodPlayers = remember(players) { players.filter { it.role.camp != "wolf" } }
+    val wolfPlayers = remember(players) { players.filter { it.role.camp == "wolf" } }
 
     // Victory animation
-    var showContent by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { showContent = true }
-
     val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
-    var trophyScale = 1f
-    var titleGlow = 1f
+    var trophyScaleState: State<Float>? = null
+    var titleGlowState: State<Float>? = null
     if (!reduceMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "victory")
-        trophyScale = infiniteTransition.animateFloat(
+        trophyScaleState = infiniteTransition.animateFloat(
             initialValue = 0.8f, targetValue = 1.15f,
             animationSpec = infiniteRepeatable(tween(1000, easing = EaseInOut), RepeatMode.Reverse),
             label = "trophyBounce"
-        ).value
-        titleGlow = infiniteTransition.animateFloat(
+        )
+        titleGlowState = infiniteTransition.animateFloat(
             initialValue = 0.6f, targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOut), RepeatMode.Reverse),
             label = "titleGlow"
-        ).value
+        )
     }
 
     val wolfCount = wolfPlayers.size
@@ -92,15 +86,11 @@ fun GameOverScreen(
     val humanWon = humanRole?.let { role ->
         if (role.camp == "wolf") winner.contains("狼") else !winner.contains("狼")
     } ?: false
+    val titleBrush = remember(extra.goldText, extra.gold) {
+        Brush.linearGradient(listOf(extra.goldText, extra.gold, extra.goldText))
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Confetti overlay for winning
-        ConfettiOverlay(
-            modifier = Modifier.fillMaxSize(),
-            isActive = humanRole != null && humanWon,
-            particleCount = 60
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -114,7 +104,11 @@ fun GameOverScreen(
                 Text(
                     text = "🏆",
                     fontSize = 56.sp,
-                    modifier = Modifier.scale(trophyScale)
+                    modifier = Modifier.graphicsLayer {
+                        val s = trophyScaleState?.value ?: 1f
+                        scaleX = s
+                        scaleY = s
+                    }
                 )
             } else {
                 Text(
@@ -131,11 +125,9 @@ fun GameOverScreen(
                 style = TextStyle(
                     fontSize = 26.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    brush = Brush.linearGradient(
-                        listOf(extra.goldText, extra.gold, extra.goldText)
-                    )
+                    brush = titleBrush
                 ),
-                modifier = Modifier.graphicsLayer { alpha = titleGlow }
+                modifier = Modifier.graphicsLayer { alpha = titleGlowState?.value ?: 1f }
             )
 
             Text(
@@ -225,6 +217,13 @@ fun GameOverScreen(
                 }
             }
         }
+
+        // Confetti overlay for winning：放在最上层避免被 0.92 alpha 背景遮住；纯 Canvas 不拦截点击
+        ConfettiOverlay(
+            modifier = Modifier.fillMaxSize(),
+            isActive = humanRole != null && humanWon,
+            particleCount = 60
+        )
     }
 }
 

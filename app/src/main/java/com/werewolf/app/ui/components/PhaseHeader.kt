@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.werewolf.app.ui.theme.WerewolfTheme
@@ -36,6 +38,7 @@ fun PhaseHeader(
     leftIcon: String = "",
     rightIcon: String = "",
     onRightIconClick: (() -> Unit)? = null,
+    titleTrailing: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val extras = WerewolfTheme.extraColors
@@ -56,7 +59,7 @@ fun PhaseHeader(
 
     // Subtle floating animation for icons
     val infiniteTransition = rememberInfiniteTransition(label = "phaseIcon")
-    val iconOffset by infiniteTransition.animateFloat(
+    val iconOffset = infiniteTransition.animateFloat(
         initialValue = 0f, targetValue = 3f,
         animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Reverse),
         label = "iconFloat"
@@ -75,7 +78,7 @@ fun PhaseHeader(
             Text(
                 text = leftIcon,
                 fontSize = 15.sp,
-                modifier = Modifier.offset(y = iconOffset.dp)
+                modifier = Modifier.offset { IntOffset(0, iconOffset.value.dp.roundToPx()) }
             )
             Text(
                 text = phaseText,
@@ -87,10 +90,16 @@ fun PhaseHeader(
                 overflow = TextOverflow.Ellipsis,
                 color = textColor
             )
+            Box(
+                modifier = Modifier.wrapContentWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                titleTrailing()
+            }
             if (onRightIconClick != null) {
                 IconButton(
                     onClick = onRightIconClick,
-                    modifier = Modifier.offset(y = -iconOffset.dp)
+                    modifier = Modifier.offset { IntOffset(0, (-iconOffset.value).dp.roundToPx()) }
                 ) {
                     Text(text = rightIcon, fontSize = 15.sp)
                 }

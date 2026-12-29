@@ -22,14 +22,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,11 +73,11 @@ fun PlayerAvatar(
     val contentAlpha = if (isDead) 0.35f else 1f
 
     val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
-    var pulseScale = 1f
-    var pulseAlpha = 0f
+    var pulseScaleState: State<Float>? = null
+    var pulseAlphaState: State<Float>? = null
     if (isSpeaking && !reduceMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "avatarPulse")
-        pulseScale = infiniteTransition.animateFloat(
+        pulseScaleState = infiniteTransition.animateFloat(
             initialValue = 1f,
             targetValue = 1.08f,
             animationSpec = infiniteRepeatable(
@@ -84,8 +85,8 @@ fun PlayerAvatar(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "pulseScale"
-        ).value
-        pulseAlpha = infiniteTransition.animateFloat(
+        )
+        pulseAlphaState = infiniteTransition.animateFloat(
             initialValue = 0.35f,
             targetValue = 0f,
             animationSpec = infiniteRepeatable(
@@ -93,7 +94,7 @@ fun PlayerAvatar(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "pulseAlpha"
-        ).value
+        )
     }
     val description = buildString {
         append("${number}号")
@@ -116,8 +117,12 @@ fun PlayerAvatar(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(48.dp)
-                    .scale(pulseScale)
-                    .alpha(pulseAlpha)
+                    .graphicsLayer {
+                        val s = pulseScaleState?.value ?: 1f
+                        scaleX = s
+                        scaleY = s
+                        alpha = pulseAlphaState?.value ?: 0f
+                    }
                     .clip(CircleShape)
                     .background(gold.copy(alpha = 0.3f))
             )

@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,26 +84,26 @@ fun HomeScreen(
     LaunchedEffect(Unit) { viewModel.refreshHasSave() }
     val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
     val lowPerformance = MotionPrefs.lowPerformance(LocalContext.current)
-    var floatOffset = 0f
-    var gradientAngle = 0f
-    var time = 0f
+    var floatOffsetState: State<Float>? = null
+    var gradientAngleState: State<Float>? = null
+    var timeState: State<Float>? = null
     if (!reduceMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "float")
-        floatOffset = infiniteTransition.animateFloat(
+        floatOffsetState = infiniteTransition.animateFloat(
             initialValue = 0f, targetValue = -10f,
             animationSpec = infiniteRepeatable(tween(4000, easing = EaseInOut), RepeatMode.Reverse),
             label = "floatY"
-        ).value
-        gradientAngle = infiniteTransition.animateFloat(
+        )
+        gradientAngleState = infiniteTransition.animateFloat(
             initialValue = 0f, targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(20000, easing = LinearEasing), RepeatMode.Restart),
             label = "gradientRotation"
-        ).value
-        time = infiniteTransition.animateFloat(
+        )
+        timeState = infiniteTransition.animateFloat(
             initialValue = 0f, targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
             label = "particleTime"
-        ).value
+        )
     }
 
     var entered by remember { mutableStateOf(reduceMotion) }
@@ -127,10 +128,12 @@ fun HomeScreen(
     }
 
     val extra = WerewolfTheme.extraColors
+    val gradientColors = remember { listOf(WolfNightBg, WolfNightPhaseEnd, WolfNightSurface, WolfNightBg) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Dynamic gradient background
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val gradientAngle = gradientAngleState?.value ?: 0f
             val angleRad = Math.toRadians(gradientAngle.toDouble())
             val cx = size.width / 2
             val cy = size.height / 2
@@ -139,12 +142,7 @@ fun HomeScreen(
 
             drawRect(
                 brush = Brush.linearGradient(
-                    colors = listOf(
-                        WolfNightBg,
-                        WolfNightPhaseEnd,
-                        WolfNightSurface,
-                        WolfNightBg
-                    ),
+                    colors = gradientColors,
                     start = Offset(cx - dx, cy - dy),
                     end = Offset(cx + dx, cy + dy)
                 )
@@ -153,6 +151,7 @@ fun HomeScreen(
 
         if (!reduceMotion) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val time = timeState?.value ?: 0f
                 particles.forEach { p ->
                     val px = p.x * size.width
                     val py = p.y * size.height + sin(Math.toRadians((time * p.speed + p.phase).toDouble())).toFloat() * 20f
@@ -211,7 +210,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .scale(wolfScale * 1.4f)
                         .alpha(0.2f)
-                        .offset { IntOffset(0, floatOffset.dp.roundToPx()) }
+                        .offset { IntOffset(0, (floatOffsetState?.value ?: 0f).dp.roundToPx()) }
                 )
                 // Main wolf
                 Text(
@@ -219,7 +218,7 @@ fun HomeScreen(
                     fontSize = 52.sp,
                     modifier = Modifier
                         .scale(wolfScale)
-                        .offset { IntOffset(0, floatOffset.dp.roundToPx()) }
+                        .offset { IntOffset(0, (floatOffsetState?.value ?: 0f).dp.roundToPx()) }
                 )
             }
 

@@ -34,9 +34,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -90,16 +90,6 @@ fun GameBoardContent(
     var selectedTarget by rememberSaveable { mutableStateOf<Int?>(null) }
     var showAudioDialog by remember { mutableStateOf(false) }
 
-    // 对局总计时（每秒刷新）
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state.startedAt) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1000)
-        }
-    }
-    val elapsedSec = ((nowMs - state.startedAt) / 1000).coerceAtLeast(0L)
-    val timerText = String.format(java.util.Locale.US, "%02d:%02d", elapsedSec / 60, elapsedSec % 60)
     val perspectiveLabel = when (state.spectatorPerspective) {
         "god" -> "上帝视角"
         "wolf" -> "狼人视角"
@@ -108,9 +98,9 @@ fun GameBoardContent(
         else -> "平民视角"
     }
     val headerText = if (state.humanRole == null) {
-        "第${state.round}轮 · ${state.phase.displayName()} · $perspectiveLabel · ⏱ $timerText"
+        "第${state.round}轮 · ${state.phase.displayName()} · $perspectiveLabel"
     } else {
-        "第${state.round}轮 · ${state.phase.displayName()} · ⏱ $timerText"
+        "第${state.round}轮 · ${state.phase.displayName()}"
     }
 
     // 猎人开枪 / 狼王带人 是独立的行动弹窗，优先级最高
@@ -151,7 +141,13 @@ fun GameBoardContent(
                 isNightPhase = isNightPhase,
                 phaseText = headerText,
                 rightIcon = "🔊",
-                onRightIconClick = { showAudioDialog = true }
+                onRightIconClick = { showAudioDialog = true },
+                titleTrailing = {
+                    ElapsedTimerText(
+                        startedAt = state.startedAt,
+                        color = if (isNightPhase) Color.White else WerewolfTheme.extraColors.phaseDayText
+                    )
+                }
             )
 
             // 观战模式：全局倍速 + 跳过当前语音
@@ -272,7 +268,16 @@ fun GameBoardContent(
         }
 
         // 四个通用弹窗常驻组合，用 visible 驱动单层 AnimatedVisibility，保证退场动画可播放
-        val nightModalConfig = buildNightActionConfig(state)
+        val nightModalConfig = remember(
+            state.phase,
+            state.players,
+            state.guardLastTarget,
+            state.inputPrompt,
+            state.humanRole,
+            state.humanIndex
+        ) {
+            buildNightActionConfig(state)
+        }
         ActionModal(
             visible = needsAction && showActionModal,
             config = nightModalConfig,
@@ -413,23 +418,27 @@ fun GameBoardContent(
             )
         }
 
-        // 音量调节弹窗（BGM / 玩家语音分别调节）
+        // 音量调节弹窗（BGM / 玩家语音分别调节）：本地草稿拖动，松手后再提交 ViewModel
         if (showAudioDialog) {
+            var localBgm by remember(state.bgmVolume) { mutableFloatStateOf(state.bgmVolume) }
+            var localVoice by remember(state.voiceVolume) { mutableFloatStateOf(state.voiceVolume) }
             AlertDialog(
                 onDismissRequest = { showAudioDialog = false },
                 title = { Text("音量调节") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("🎵 背景音乐  ${(state.bgmVolume * 100).toInt()}%", fontSize = 13.sp)
+                        Text("🎵 背景音乐  ${(localBgm * 100).toInt()}%", fontSize = 13.sp)
                         Slider(
-                            value = state.bgmVolume,
-                            onValueChange = onBgmVolumeChange,
+                            value = localBgm,
+                            onValueChange = { localBgm = it },
+                            onValueChangeFinished = { onBgmVolumeChange(localBgm) },
                             valueRange = 0f..1f
                         )
-                        Text("🗣️ 玩家语音  ${(state.voiceVolume * 100).toInt()}%", fontSize = 13.sp)
+                        Text("🗣️ 玩家语音  ${(localVoice * 100).toInt()}%", fontSize = 13.sp)
                         Slider(
-                            value = state.voiceVolume,
-                            onValueChange = onVoiceVolumeChange,
+                            value = localVoice,
+                            onValueChange = { localVoice = it },
+                            onValueChangeFinished = { onVoiceVolumeChange(localVoice) },
                             valueRange = 0f..1f
                         )
                     }
@@ -440,6 +449,29 @@ fun GameBoardContent(
             )
         }
     }
+}
+
+@Composable
+private fun ElapsedTimerText(
+    startedAt: Long,
+    color: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    val nowMs by produceState(initialValue = System.currentTimeMillis(), key1 = startedAt) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    val elapsedSec = ((nowMs - startedAt) / 1000).coerceAtLeast(0L)
+    val timerText = String.format(java.util.Locale.US, "%02d:%02d", elapsedSec / 60, elapsedSec % 60)
+    Text(
+        text = "⏱ $timerText",
+        fontSize = 15.sp,
+        color = color,
+        maxLines = 1,
+        modifier = modifier.padding(start = 6.dp)
+    )
 }
 
 private fun buildNightActionConfig(state: GameUiState.Playing): ActionModalConfig {

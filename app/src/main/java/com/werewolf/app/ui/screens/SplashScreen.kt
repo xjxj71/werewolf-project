@@ -27,9 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -49,19 +47,19 @@ fun SplashScreen(onFinished: () -> Unit) {
     var entered by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
 
-    val wolfScale by animateFloatAsState(
+    val wolfScale = animateFloatAsState(
         targetValue = if (entered) 1f else 0.3f,
         animationSpec = tween(1000, easing = EaseInOut),
         label = "wolfScale"
     )
-    val wolfAlpha by animateFloatAsState(
+    val wolfAlpha = animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
         animationSpec = tween(800),
         label = "wolfAlpha"
     )
 
     // Breathing glow
-    val glowAlpha by infiniteTransition.animateFloat(
+    val glowAlphaState = infiniteTransition.animateFloat(
         initialValue = 0.3f, targetValue = 0.8f,
         animationSpec = infiniteRepeatable(tween(2000, easing = EaseInOut), RepeatMode.Reverse),
         label = "glow"
@@ -73,12 +71,12 @@ fun SplashScreen(onFinished: () -> Unit) {
         delay(500)
         showTitle = true
     }
-    val titleY by animateFloatAsState(
+    val titleY = animateFloatAsState(
         targetValue = if (showTitle) 0f else 40f,
         animationSpec = tween(800, easing = EaseInOut),
         label = "titleY"
     )
-    val titleAlpha by animateFloatAsState(
+    val titleAlpha = animateFloatAsState(
         targetValue = if (showTitle) 1f else 0f,
         animationSpec = tween(600),
         label = "titleAlpha"
@@ -106,17 +104,22 @@ fun SplashScreen(onFinished: () -> Unit) {
                 Text(
                     text = "🐺",
                     fontSize = 88.sp,
-                    modifier = Modifier
-                        .scale(wolfScale * 1.3f)
-                        .alpha(glowAlpha * 0.4f)
+                    modifier = Modifier.graphicsLayer {
+                        val s = wolfScale.value * 1.3f
+                        scaleX = s
+                        scaleY = s
+                        alpha = glowAlphaState.value * 0.4f
+                    }
                 )
                 // Main wolf
                 Text(
                     text = "🐺",
                     fontSize = 80.sp,
-                    modifier = Modifier
-                        .scale(wolfScale)
-                        .alpha(wolfAlpha)
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = wolfScale.value
+                        scaleY = wolfScale.value
+                        alpha = wolfAlpha.value
+                    }
                 )
             }
 
@@ -130,14 +133,14 @@ fun SplashScreen(onFinished: () -> Unit) {
                 letterSpacing = 6.sp,
                 color = WolfGradientStart,
                 modifier = Modifier
-                    .graphicsLayer { translationY = titleY; alpha = titleAlpha }
+                    .graphicsLayer { translationY = titleY.value; alpha = titleAlpha.value }
             )
 
             Text(
                 text = "狼人杀",
                 style = MaterialTheme.typography.bodyLarge,
                 color = WolfNightAccentLight,
-                modifier = Modifier.graphicsLayer { alpha = titleAlpha }
+                modifier = Modifier.graphicsLayer { alpha = titleAlpha.value }
             )
 
             Spacer(modifier = Modifier.height(28.dp))

@@ -1,5 +1,4 @@
 package com.werewolf.app.ui.components
-import kotlinx.coroutines.delay
 
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.LinearEasing
@@ -12,18 +11,23 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.theme.*
 import kotlin.math.cos
@@ -39,6 +43,7 @@ data class Star(
 fun NightSkyBackground(modifier: Modifier = Modifier, starCount: Int = 60) {
     val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
     val lowPerformance = MotionPrefs.lowPerformance(LocalContext.current)
+    // radius 以 dp 数值存储，绘制时统一转 px，保证高分屏可见
     val stars = remember(starCount, lowPerformance) {
         List(if (lowPerformance) minOf(starCount, 20) else starCount) {
             Star(
@@ -49,17 +54,20 @@ fun NightSkyBackground(modifier: Modifier = Modifier, starCount: Int = 60) {
             )
         }
     }
-    var time = 0f
-    if (!reduceMotion) {
+    val skyBrush = remember { Brush.verticalGradient(listOf(NightSkyTop, NightSkyMid, NightSkyBottom)) }
+    val timeState: State<Float>? = if (!reduceMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "stars")
-        time = infiniteTransition.animateFloat(
+        infiniteTransition.animateFloat(
             initialValue = 0f, targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
             label = "time"
-        ).value
+        )
+    } else {
+        null
     }
     Canvas(modifier = modifier.fillMaxSize()) {
-        drawRect(brush = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NightSkyTop, NightSkyMid, NightSkyBottom)))
+        drawRect(brush = skyBrush)
+        val time = timeState?.value ?: 0f
         val moonX = size.width * 0.8f; val moonY = size.height * 0.12f; val moonR = size.width * 0.06f
         drawCircle(NightMoon.copy(alpha = 0.1f), moonR * 3f, Offset(moonX, moonY))
         drawCircle(NightMoon.copy(alpha = 0.2f), moonR * 1.8f, Offset(moonX, moonY))
@@ -67,7 +75,8 @@ fun NightSkyBackground(modifier: Modifier = Modifier, starCount: Int = 60) {
         drawCircle(NightSkyTop, moonR * 0.85f, Offset(moonX - moonR * 0.35f, moonY - moonR * 0.15f))
         stars.forEach { s ->
             val tw = (sin(Math.toRadians((time * s.twinkleSpeed + s.twinklePhase).toDouble())) * 0.5 + 0.5).toFloat()
-            val a = 0.3f + tw * 0.7f; val r = s.radius * (0.8f + tw * 0.4f)
+            val a = 0.3f + tw * 0.7f
+            val r = (s.radius * (0.8f + tw * 0.4f)).dp.toPx()
             drawCircle(NightStar.copy(alpha = a), r, Offset(s.x * size.width, s.y * size.height * 0.85f))
         }
     }
@@ -84,21 +93,35 @@ fun ConfettiOverlay(modifier: Modifier = Modifier, isActive: Boolean = true, par
     val context = LocalContext.current
     if (MotionPrefs.reduceMotion(context)) return
     val actualCount = if (MotionPrefs.lowPerformance(context)) minOf(particleCount, 20) else particleCount
+    val density = LocalDensity.current
     var particles by remember { mutableStateOf(emptyList<ConfettiParticle>()) }
     var animProgress by remember { mutableFloatStateOf(0f) }
-    val confettiColors = listOf(ParticleConfetti1, ParticleConfetti2, ParticleConfetti3, ParticleConfetti4, ParticleConfetti5, ParticleConfetti6)
-    LaunchedEffect(isActive, actualCount) {
+    val trianglePath = remember { Path() }
+    val confettiColors = remember {
+        listOf(ParticleConfetti1, ParticleConfetti2, ParticleConfetti3, ParticleConfetti4, ParticleConfetti5, ParticleConfetti6)
+    }
+    LaunchedEffect(isActive, actualCount, density) {
         particles = List(actualCount) {
-            ConfettiParticle(Random.nextFloat(), -0.1f - Random.nextFloat() * 0.3f,
-                (Random.nextFloat() - 0.5f) * 0.02f, Random.nextFloat() * 0.015f + 0.005f,
-                confettiColors[Random.nextInt(confettiColors.size)], Random.nextFloat() * 8f + 4f,
-                Random.nextFloat() * 360f, (Random.nextFloat() - 0.5f) * 15f, Random.nextInt(3))
+            ConfettiParticle(
+                x = Random.nextFloat(), y = -0.1f - Random.nextFloat() * 0.3f,
+                vx = (Random.nextFloat() - 0.5f) * 0.02f, vy = Random.nextFloat() * 0.015f + 0.005f,
+                color = confettiColors[Random.nextInt(confettiColors.size)],
+                size = with(density) { (4f + Random.nextFloat() * 8f).dp.toPx() },
+                rot = Random.nextFloat() * 360f, rotSpd = (Random.nextFloat() - 0.5f) * 15f,
+                shape = Random.nextInt(3)
+            )
         }
-        val t0 = System.nanoTime()
+        animProgress = 0f
+        var startNanos = 0L
         while (true) {
-            animProgress = ((System.nanoTime() - t0) / 1000f / 3f).coerceIn(0f, 1f)
-            if (animProgress >= 1f) break; delay(16)
+            val frame = withFrameNanos { it }
+            if (startNanos == 0L) startNanos = frame
+            val elapsedMs = (frame - startNanos) / 1_000_000f
+            val progress = (elapsedMs / 3000f).coerceIn(0f, 1f)
+            animProgress = progress
+            if (progress >= 1f) break
         }
+        particles = emptyList()
     }
     Canvas(modifier = modifier.fillMaxSize()) {
         particles.forEach { p ->
@@ -111,7 +134,12 @@ fun ConfettiOverlay(modifier: Modifier = Modifier, isActive: Boolean = true, par
                 0 -> rotate(cr, Offset(cx, cy)) { drawRect(p.color.copy(alpha = a), Offset(cx - p.size / 2, cy - p.size / 4), Size(p.size, p.size / 2)) }
                 1 -> drawCircle(p.color.copy(alpha = a), p.size / 2, Offset(cx, cy))
                 2 -> rotate(cr, Offset(cx, cy)) {
-                    drawPath(Path().apply { moveTo(cx, cy - p.size / 2); lineTo(cx - p.size / 2, cy + p.size / 2); lineTo(cx + p.size / 2, cy + p.size / 2); close() }, p.color.copy(alpha = a))
+                    trianglePath.reset()
+                    trianglePath.moveTo(cx, cy - p.size / 2)
+                    trianglePath.lineTo(cx - p.size / 2, cy + p.size / 2)
+                    trianglePath.lineTo(cx + p.size / 2, cy + p.size / 2)
+                    trianglePath.close()
+                    drawPath(trianglePath, p.color.copy(alpha = a))
                 }
             }
         }

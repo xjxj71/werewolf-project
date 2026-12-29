@@ -32,6 +32,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,14 +80,15 @@ fun RoleRevealScreen(
 
     val extra = WerewolfTheme.extraColors
 
-    var glowAlpha = 0.4f
-    if (!reduceMotion) {
+    val glowAlphaState: State<Float>? = if (!reduceMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "cardGlow")
-        glowAlpha = infiniteTransition.animateFloat(
+        infiniteTransition.animateFloat(
             initialValue = 0.3f, targetValue = 0.7f,
             animationSpec = infiniteRepeatable(tween(1500, easing = EaseInOut), RepeatMode.Reverse),
             label = "glowAlpha"
-        ).value
+        )
+    } else {
+        null
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -139,7 +141,7 @@ fun RoleRevealScreen(
                         modifier = Modifier
                             .width(220.dp)
                             .height(300.dp)
-                            .graphicsLayer { alpha = glowAlpha }
+                            .graphicsLayer { alpha = glowAlphaState?.value ?: 0.4f }
                     )
                 }
 

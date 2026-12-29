@@ -43,7 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -52,7 +51,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.components.NightSkyBackground
 import com.werewolf.app.ui.components.PulsingGlow
 import com.werewolf.app.ui.theme.*
@@ -65,7 +63,7 @@ fun RoleRevealScreen(
     roleAbility: String,
     onConfirm: () -> Unit
 ) {
-    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    val reduceMotion = LocalReduceMotion.current
     var isFlipped by remember { mutableStateOf(false) }
     val animatedRotation by animateFloatAsState(
         targetValue = if (isFlipped) 180f else 0f,

@@ -31,13 +31,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.theme.*
 import com.werewolf.engine.model.Role
 
@@ -58,7 +56,6 @@ fun PlayerAvatar(
     val shape = RoundedCornerShape(12.dp)
 
     val roleColor = role?.let { RoleColorHelper.accentColor(it) } ?: MaterialTheme.colorScheme.primary
-    val roleLight = role?.let { RoleColorHelper.lightColor(it) } ?: MaterialTheme.colorScheme.primaryContainer
 
     val borderColor by animateColorAsState(
         targetValue = when {
@@ -72,7 +69,7 @@ fun PlayerAvatar(
 
     val contentAlpha = if (isDead) 0.35f else 1f
 
-    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    val reduceMotion = LocalReduceMotion.current
     var pulseScaleState: State<Float>? = null
     var pulseAlphaState: State<Float>? = null
     if (isSpeaking && !reduceMotion) {
@@ -109,7 +106,18 @@ fun PlayerAvatar(
         modifier = modifier
             .width(48.dp)
             .heightIn(min = 52.dp)
-            .semantics { contentDescription = description }
+            .semantics(mergeDescendants = true) { contentDescription = description }
+            .then(
+                if (onClick != null && !isDead) {
+                    Modifier.clickable(
+                        role = androidx.compose.ui.semantics.Role.Button,
+                        onClickLabel = "选择目标",
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
+            )
     ) {
         // Pulse ring behind avatar (speaking)
         if (isSpeaking) {
@@ -143,11 +151,7 @@ fun PlayerAvatar(
                 )
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(2.dp, borderColor, shape)
-                .then(
-                    if (onClick != null) Modifier.clickable { onClick() }
-                    else Modifier
-                ),
+                .border(2.dp, borderColor, shape),
             contentAlignment = Alignment.Center
         ) {
             Column(

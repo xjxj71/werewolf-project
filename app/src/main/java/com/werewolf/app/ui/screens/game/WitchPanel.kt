@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -220,24 +221,30 @@ private fun PotionCard(
         modifier = modifier
             .shadow(2.dp, RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 1f else 0.6f))
             .border(1.dp, borderColor.copy(alpha = 0.3f * alpha), RoundedCornerShape(12.dp))
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(emoji, fontSize = 28.sp, modifier = Modifier.padding(bottom = 4.dp))
+            Text(
+                emoji,
+                fontSize = 28.sp,
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .alpha(alpha)
+            )
             Text(
                 label,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = color.copy(alpha = alpha)
+                color = if (enabled) color else MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 description,
                 fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

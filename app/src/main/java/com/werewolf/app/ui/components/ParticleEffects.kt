@@ -41,7 +41,7 @@ data class Star(
 
 @Composable
 fun NightSkyBackground(modifier: Modifier = Modifier, starCount: Int = 60) {
-    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    val reduceMotion = LocalReduceMotion.current
     val lowPerformance = MotionPrefs.lowPerformance(LocalContext.current)
     // radius 以 dp 数值存储，绘制时统一转 px，保证高分屏可见
     val stars = remember(starCount, lowPerformance) {
@@ -90,8 +90,8 @@ data class ConfettiParticle(
 @Composable
 fun ConfettiOverlay(modifier: Modifier = Modifier, isActive: Boolean = true, particleCount: Int = 80) {
     if (!isActive) return
+    if (LocalReduceMotion.current) return
     val context = LocalContext.current
-    if (MotionPrefs.reduceMotion(context)) return
     val actualCount = if (MotionPrefs.lowPerformance(context)) minOf(particleCount, 20) else particleCount
     val density = LocalDensity.current
     var particles by remember { mutableStateOf(emptyList<ConfettiParticle>()) }

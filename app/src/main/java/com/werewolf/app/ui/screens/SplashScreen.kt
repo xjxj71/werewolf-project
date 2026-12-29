@@ -41,44 +41,45 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(onFinished: () -> Unit) {
-    val infiniteTransition = rememberInfiniteTransition(label = "splash")
+    val reduceMotion = LocalReduceMotion.current
+    val infiniteTransition = if (!reduceMotion) rememberInfiniteTransition(label = "splash") else null
 
     // Wolf emoji dramatic entrance
-    var entered by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var entered by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(reduceMotion) }
     LaunchedEffect(Unit) { entered = true }
 
     val wolfScale = animateFloatAsState(
         targetValue = if (entered) 1f else 0.3f,
-        animationSpec = tween(1000, easing = EaseInOut),
+        animationSpec = tween(if (reduceMotion) 0 else 1000, easing = EaseInOut),
         label = "wolfScale"
     )
     val wolfAlpha = animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(800),
+        animationSpec = tween(if (reduceMotion) 0 else 800),
         label = "wolfAlpha"
     )
 
     // Breathing glow
-    val glowAlphaState = infiniteTransition.animateFloat(
+    val glowAlphaState = infiniteTransition?.animateFloat(
         initialValue = 0.3f, targetValue = 0.8f,
         animationSpec = infiniteRepeatable(tween(2000, easing = EaseInOut), RepeatMode.Reverse),
         label = "glow"
     )
 
     // Title slide up
-    var showTitle by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showTitle by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(reduceMotion) }
     LaunchedEffect(Unit) {
-        delay(500)
+        if (!reduceMotion) delay(500)
         showTitle = true
     }
     val titleY = animateFloatAsState(
         targetValue = if (showTitle) 0f else 40f,
-        animationSpec = tween(800, easing = EaseInOut),
+        animationSpec = tween(if (reduceMotion) 0 else 800, easing = EaseInOut),
         label = "titleY"
     )
     val titleAlpha = animateFloatAsState(
         targetValue = if (showTitle) 1f else 0f,
-        animationSpec = tween(600),
+        animationSpec = tween(if (reduceMotion) 0 else 600),
         label = "titleAlpha"
     )
 
@@ -108,7 +109,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                         val s = wolfScale.value * 1.3f
                         scaleX = s
                         scaleY = s
-                        alpha = glowAlphaState.value * 0.4f
+                        alpha = (glowAlphaState?.value ?: 0.4f) * 0.4f
                     }
                 )
                 // Main wolf

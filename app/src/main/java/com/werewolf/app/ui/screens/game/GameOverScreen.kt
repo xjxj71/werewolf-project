@@ -36,14 +36,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.components.ConfettiOverlay
+import com.werewolf.app.ui.theme.LocalReduceMotion
 import com.werewolf.app.ui.theme.WerewolfTheme
 import com.werewolf.app.viewmodel.PlayerInfo
 import com.werewolf.engine.model.Role
@@ -64,7 +63,7 @@ fun GameOverScreen(
     val wolfPlayers = remember(players) { players.filter { it.role.camp == "wolf" } }
 
     // Victory animation
-    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    val reduceMotion = LocalReduceMotion.current
     var trophyScaleState: State<Float>? = null
     var titleGlowState: State<Float>? = null
     if (!reduceMotion) {

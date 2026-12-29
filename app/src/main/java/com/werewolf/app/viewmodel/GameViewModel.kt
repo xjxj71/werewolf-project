@@ -2501,9 +2501,9 @@ class GameViewModel @Inject constructor(
     ) {
         val state = engine.state ?: return
         val human = state.players.firstOrNull { it.isHuman }
-        // 整体构造 Playing 时保留遗言字段与遗言阶段的死者列表，避免无参 updatePlayingState() 把它们清空
+        // 整体构造 Playing 时保留遗言字段及遗言/天亮阶段的死者列表，避免无参 updatePlayingState()（如猎人/警徽系统消息）把它们清空
         val resolvedDeadThisRound = deadThisRound
-            ?: (if (state.currentPhase == GameState.Phase.LAST_WORDS) {
+            ?: (if (state.currentPhase == GameState.Phase.LAST_WORDS || state.currentPhase == GameState.Phase.DAYBREAK) {
                 (_uiState.value as? GameUiState.Playing)?.deadThisRound.orEmpty()
             } else emptyList())
         _uiState.value = GameUiState.Playing(

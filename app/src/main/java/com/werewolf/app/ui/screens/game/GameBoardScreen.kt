@@ -44,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -58,6 +60,7 @@ import com.werewolf.app.ui.components.PlayerAvatar
 import com.werewolf.app.ui.components.PlayerSlotData
 import com.werewolf.app.ui.components.SunshineBackground
 import com.werewolf.app.ui.displayName
+import com.werewolf.app.ui.theme.LocalReduceMotion
 import com.werewolf.app.ui.theme.WerewolfTheme
 import com.werewolf.app.viewmodel.GameUiState
 import com.werewolf.engine.model.GameState
@@ -101,6 +104,20 @@ fun GameBoardContent(
         "第${state.round}轮 · ${state.phase.displayName()} · $perspectiveLabel"
     } else {
         "第${state.round}轮 · ${state.phase.displayName()}"
+    }
+
+    // 天亮过渡卡纯 UI 本地计时：1.8s 后自动让位给下方聊天，不调用 ViewModel 推进
+    val reduceMotion = LocalReduceMotion.current
+    var daybreakLocalVisible by remember(state.round, state.phase) { mutableStateOf(true) }
+    LaunchedEffect(state.round, state.phase, reduceMotion) {
+        if (state.phase == GameState.Phase.DAYBREAK) {
+            if (reduceMotion) {
+                daybreakLocalVisible = false
+            } else {
+                delay(1800)
+                daybreakLocalVisible = false
+            }
+        }
     }
 
     // 猎人开枪 / 狼王带人 是独立的行动弹窗，优先级最高
@@ -386,9 +403,9 @@ fun GameBoardContent(
             visible = state.needsInput && state.phase == GameState.Phase.WITCH_NIGHT
         )
 
-        // Daybreak overlay（有待处理的输入时不显示，避免盖住猎人开枪/警徽选择界面）
+        // Daybreak overlay（本地计时到期或待处理输入时让位）
         AnimatedVisibility(
-            visible = state.phase == GameState.Phase.DAYBREAK && !state.needsInput,
+            visible = daybreakLocalVisible && state.phase == GameState.Phase.DAYBREAK && !state.needsInput,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
@@ -432,14 +449,16 @@ fun GameBoardContent(
                             value = localBgm,
                             onValueChange = { localBgm = it },
                             onValueChangeFinished = { onBgmVolumeChange(localBgm) },
-                            valueRange = 0f..1f
+                            valueRange = 0f..1f,
+                            modifier = Modifier.semantics { contentDescription = "背景音乐音量" }
                         )
                         Text("🗣️ 玩家语音  ${(localVoice * 100).toInt()}%", fontSize = 13.sp)
                         Slider(
                             value = localVoice,
                             onValueChange = { localVoice = it },
                             onValueChangeFinished = { onVoiceVolumeChange(localVoice) },
-                            valueRange = 0f..1f
+                            valueRange = 0f..1f,
+                            modifier = Modifier.semantics { contentDescription = "语音音量" }
                         )
                     }
                 },

@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -13,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.screens.BoardConfigScreen
 import com.werewolf.app.ui.screens.GameConfigScreen
 import com.werewolf.app.ui.screens.GameStatsScreen
@@ -24,6 +26,7 @@ import com.werewolf.app.ui.screens.RoleRevealScreen
 import com.werewolf.app.ui.screens.SettingsScreen
 import com.werewolf.app.ui.screens.SplashScreen
 import com.werewolf.app.ui.screens.game.GameScreen
+import com.werewolf.app.ui.theme.LocalReduceMotion
 import com.werewolf.app.ui.theme.WerewolfTheme
 import com.werewolf.ai.ApiConfig
 import com.werewolf.engine.model.BoardConfig
@@ -40,7 +43,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             var isNightMode by remember { mutableStateOf(false) }
+            var reduceMotion by remember { mutableStateOf(MotionPrefs.reduceMotion(applicationContext)) }
             var showAccessDialog by remember { mutableStateOf(false) }
+            CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
             WerewolfTheme(isNightMode = isNightMode) {
                 val navController = rememberNavController()
                 NavHost(navController, startDestination = "splash") {
@@ -74,7 +79,10 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable("settings") {
-                        SettingsScreen(onBack = { navController.popBackStack() })
+                        SettingsScreen(
+                            onBack = { navController.popBackStack() },
+                            onReduceMotionChange = { reduceMotion = it }
+                        )
                     }
 
                     composable("game_config") {
@@ -259,6 +267,7 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+            }
             }
         }
     }

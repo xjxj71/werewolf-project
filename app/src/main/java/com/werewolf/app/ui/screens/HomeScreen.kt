@@ -82,7 +82,7 @@ fun HomeScreen(
 ) {
     val hasSave by viewModel.hasSave.collectAsState()
     LaunchedEffect(Unit) { viewModel.refreshHasSave() }
-    val reduceMotion = MotionPrefs.reduceMotion(LocalContext.current)
+    val reduceMotion = LocalReduceMotion.current
     val lowPerformance = MotionPrefs.lowPerformance(LocalContext.current)
     var floatOffsetState: State<Float>? = null
     var gradientAngleState: State<Float>? = null

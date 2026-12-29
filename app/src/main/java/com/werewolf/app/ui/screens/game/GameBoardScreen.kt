@@ -378,14 +378,13 @@ fun GameBoardContent(
         }
 
         // Witch special panel
-        if (state.needsInput && state.phase == GameState.Phase.WITCH_NIGHT) {
-            WitchPanel(
-                state = state,
-                onSave = { onPlayerAction(-2) },
-                onPoison = { target -> onPlayerAction(target) },
-                onSkip = { onSkipAction() }
-            )
-        }
+        WitchPanel(
+            state = state,
+            onSave = { onPlayerAction(-2) },
+            onPoison = { target -> onPlayerAction(target) },
+            onSkip = { onSkipAction() },
+            visible = state.needsInput && state.phase == GameState.Phase.WITCH_NIGHT
+        )
 
         // Daybreak overlay（有待处理的输入时不显示，避免盖住猎人开枪/警徽选择界面）
         AnimatedVisibility(

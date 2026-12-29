@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -50,11 +53,13 @@ fun WitchPanel(
     state: GameUiState.Playing,
     onSave: () -> Unit,
     onPoison: (Int) -> Unit,
-    onSkip: () -> Unit
+    onSkip: () -> Unit,
+    visible: Boolean = true
 ) {
     var selectedPoisonTarget by remember { mutableStateOf<Int?>(null) }
     var showPoisonGrid by remember { mutableStateOf(false) }
     val extra = WerewolfTheme.extraColors
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
 
     val victimPlayer = state.nightTarget?.let { targetIdx ->
         state.players.find { it.index == targetIdx }
@@ -67,7 +72,7 @@ fun WitchPanel(
     }
 
     AnimatedVisibility(
-        visible = true,
+        visible = visible,
         enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
     ) {
@@ -84,11 +89,13 @@ fun WitchPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = screenHeight * 0.85f)
                     .shadow(16.dp, RoundedCornerShape(20.dp, 20.dp, 0.dp, 0.dp))
                     .background(
                         MaterialTheme.colorScheme.surface,
                         RoundedCornerShape(20.dp, 20.dp, 0.dp, 0.dp)
                     )
+                    .navigationBarsPadding()
                     .padding(16.dp)
             ) {
                 Text(
@@ -142,7 +149,10 @@ fun WitchPanel(
                         color = Color(0xFF8B5CF6),
                         borderColor = Color(0xFF8B5CF6),
                         enabled = !state.witchPoisonUsed,
-                        onClick = { showPoisonGrid = !showPoisonGrid },
+                        onClick = {
+                            showPoisonGrid = !showPoisonGrid
+                            selectedPoisonTarget = null
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -161,12 +171,14 @@ fun WitchPanel(
                             .map { PlayerSlotData(it.index, it.emoji, it.name) },
                         selectedIndex = selectedPoisonTarget,
                         onSelect = { selectedPoisonTarget = it },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = { selectedPoisonTarget?.let { onPoison(it) } },
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(10.dp),
                         enabled = selectedPoisonTarget != null,
                         colors = ButtonDefaults.buttonColors(
@@ -181,7 +193,7 @@ fun WitchPanel(
 
                 OutlinedButton(
                     onClick = onSkip,
-                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text("不使用药水", fontSize = 13.sp)

@@ -1,5 +1,6 @@
 package com.werewolf.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -35,6 +39,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,12 +50,14 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.werewolf.ai.ApiConfig
 import com.werewolf.app.service.MotionPrefs
+import com.werewolf.app.ui.SaveResult
 import com.werewolf.app.ui.SettingsViewModel
 import com.werewolf.app.ui.TestResult
 import com.werewolf.app.ui.components.GlassCard
 import com.werewolf.app.ui.components.ToggleSwitch
 import com.werewolf.app.ui.components.WerewolfPrimaryButton
 import com.werewolf.app.ui.components.WerewolfSecondaryButton
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,15 +77,45 @@ fun SettingsScreen(
         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
     )
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var isSaving by remember { mutableStateOf(false) }
+
+    // 唯一退出入口：保存成功才返回，失败提示并允许用户选择直接退出
+    fun requestSaveAndExit() {
+        if (isSaving) return
+        isSaving = true
+        scope.launch {
+            when (viewModel.save()) {
+                SaveResult.Success -> onBack()
+                SaveResult.BlankKey -> {
+                    isSaving = false
+                    val result = snackbarHostState.showSnackbar(
+                        message = "LLM API Key 为空，本次修改未保存",
+                        actionLabel = "仍要退出"
+                    )
+                    if (result == SnackbarResult.ActionPerformed) onBack()
+                }
+                SaveResult.IoError -> {
+                    isSaving = false
+                    snackbarHostState.showSnackbar(message = "配置保存失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = true) { requestSaveAndExit() }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        viewModel.save { onBack() }
-                    }) {
+                    IconButton(
+                        onClick = { requestSaveAndExit() },
+                        enabled = !isSaving
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -333,11 +370,8 @@ fun SettingsScreen(
             }
 
             WerewolfSecondaryButton(
-                onClick = {
-                    viewModel.save()
-                    onBack()
-                },
-                text = "保存并返回"
+                onClick = { if (!isSaving) requestSaveAndExit() },
+                text = if (isSaving) "保存中..." else "保存并返回"
             )
 
             Spacer(modifier = Modifier.height(16.dp))

@@ -11,6 +11,7 @@ import com.werewolf.data.entity.UserConfigEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -192,16 +193,16 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun save(onComplete: (Boolean) -> Unit = {}): Boolean {
+    /**
+     * 保存配置到 Room：写库放入 NonCancellable，避免退出页面销毁 ViewModel 时写一半被取消
+     */
+    suspend fun save(): SaveResult {
         val s = normalize(_config.value)
         _config.value = s
-        if (s.llmApiKey.isBlank()) {
-            onComplete(false)
-            return false
-        }
-        applyToApiConfig(s)
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+        if (s.llmApiKey.isBlank()) return SaveResult.BlankKey
+
+        val success = withContext(NonCancellable + Dispatchers.IO) {
+            try {
                 gameDao.saveConfig(UserConfigEntity().apply { key = "llm_api_key"; value = s.llmApiKey })
                 gameDao.saveConfig(UserConfigEntity().apply { key = "llm_model_id"; value = s.llmModelId })
                 gameDao.saveConfig(UserConfigEntity().apply { key = "llm_api_url"; value = s.llmApiUrl })
@@ -213,10 +214,15 @@ class SettingsViewModel @Inject constructor(
                 gameDao.saveConfig(UserConfigEntity().apply { key = "tts_test_passed"; value = if (s.ttsTestPassed) "true" else "false" })
                 gameDao.saveConfig(UserConfigEntity().apply { key = "llm_test_signature"; value = s.llmVerifiedSignature })
                 gameDao.saveConfig(UserConfigEntity().apply { key = "tts_test_signature"; value = s.ttsVerifiedSignature })
+                true
+            } catch (e: Exception) {
+                false
             }
-            onComplete(true)
         }
-        return true
+        if (!success) return SaveResult.IoError
+
+        applyToApiConfig(s)
+        return SaveResult.Success
     }
 
     /** 重置 LLM 配置为默认值 */
@@ -359,6 +365,12 @@ class SettingsViewModel @Inject constructor(
         apiConfig.setLlmVerifiedSignature(s.llmVerifiedSignature)
         apiConfig.setTtsVerifiedSignature(s.ttsVerifiedSignature)
     }
+}
+
+enum class SaveResult {
+    Success,
+    BlankKey,
+    IoError
 }
 
 sealed class TestResult {

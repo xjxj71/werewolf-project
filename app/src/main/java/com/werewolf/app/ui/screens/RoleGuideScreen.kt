@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.werewolf.app.ui.components.GlassCard
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import com.werewolf.app.ui.theme.WerewolfTheme
 import kotlinx.coroutines.launch
 
@@ -85,6 +86,7 @@ private val tabTitles = listOf("基础规则", "角色介绍", "策略技巧")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoleGuideScreen(onBack: () -> Unit) {
+    SetStatusBarIcons(darkIcons = true)
     val pagerState = rememberPagerState(pageCount = { 3 })
     val scope = rememberCoroutineScope()
 

@@ -63,6 +63,7 @@ fun RoleRevealScreen(
     roleAbility: String,
     onConfirm: () -> Unit
 ) {
+    SetStatusBarIcons(darkIcons = false)
     val reduceMotion = LocalReduceMotion.current
     var isFlipped by remember { mutableStateOf(false) }
     val animatedRotation by animateFloatAsState(

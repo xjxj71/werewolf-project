@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import com.werewolf.app.ui.theme.WerewolfTheme
 
 @Composable
@@ -52,14 +53,15 @@ fun BoardConfigScreen(
     onBack: () -> Unit,
     onConfirm: (seatIndex: Int) -> Unit
 ) {
+    SetStatusBarIcons(darkIcons = true)
     var selectedSeat by remember { mutableIntStateOf(-1) }
     val seats = (1..boardSize).toList()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
             .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Row(
             modifier = Modifier

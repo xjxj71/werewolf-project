@@ -80,6 +80,7 @@ fun HomeScreen(
     onStats: () -> Unit = {},
     onPersonaEditor: () -> Unit = {}
 ) {
+    SetStatusBarIcons(darkIcons = false)
     val hasSave by viewModel.hasSave.collectAsState()
     LaunchedEffect(Unit) { viewModel.refreshHasSave() }
     val reduceMotion = LocalReduceMotion.current

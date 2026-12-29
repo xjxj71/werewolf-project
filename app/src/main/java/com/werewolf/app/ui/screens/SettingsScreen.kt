@@ -59,6 +59,7 @@ import com.werewolf.app.ui.components.GlassCard
 import com.werewolf.app.ui.components.ToggleSwitch
 import com.werewolf.app.ui.components.WerewolfPrimaryButton
 import com.werewolf.app.ui.components.WerewolfSecondaryButton
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +69,7 @@ fun SettingsScreen(
     onReduceMotionChange: (Boolean) -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
+    SetStatusBarIcons(darkIcons = true)
     val state by viewModel.config.collectAsState()
     val context = LocalContext.current
     var reduceMotion by remember { mutableStateOf(MotionPrefs.reduceMotion(context)) }

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import com.werewolf.app.ui.theme.WerewolfTheme
 
 private data class BoardOption(val count: Int, val label: String)
@@ -77,6 +78,7 @@ fun GameConfigScreen(
     isSpectator: Boolean = false,
     onNext: (boardSize: Int, hasGuard: Boolean, perspective: String) -> Unit
 ) {
+    SetStatusBarIcons(darkIcons = true)
     var selectedBoard by remember { mutableIntStateOf(12) }
     var selectedPerspective by remember { mutableStateOf("civilian") }
     val roleStates = remember {
@@ -108,8 +110,8 @@ fun GameConfigScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
             .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Row(
             modifier = Modifier

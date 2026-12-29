@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(onFinished: () -> Unit) {
+    SetStatusBarIcons(darkIcons = false)
     val reduceMotion = LocalReduceMotion.current
     val infiniteTransition = if (!reduceMotion) rememberInfiniteTransition(label = "splash") else null
 

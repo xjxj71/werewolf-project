@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import com.werewolf.app.viewmodel.GameUiState
 import com.werewolf.app.viewmodel.GameViewModel
 import com.werewolf.engine.model.GameState
@@ -100,6 +101,7 @@ fun GameScreen(
                 }
             }
         }
+        SetStatusBarIcons(darkIcons = true)
         return
     }
 
@@ -112,6 +114,8 @@ fun GameScreen(
         )
         else -> false
     }
+
+    SetStatusBarIcons(darkIcons = if (uiState is GameUiState.Playing) !isNightPhase else true)
 
     val bgColor by animateColorAsState(
         targetValue = if (isNightPhase) Color(0xFF0D1B2A) else MaterialTheme.colorScheme.background,

@@ -48,11 +48,13 @@ import com.werewolf.app.ui.loadPersonasFromPrefs
 import com.werewolf.app.ui.savePersonasToPrefs
 import com.werewolf.app.ui.toAIPersona
 import com.werewolf.app.ui.toEditable
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import com.werewolf.app.ui.theme.WerewolfTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PersonaEditorScreen(onBack: () -> Unit) {
+    SetStatusBarIcons(darkIcons = true)
     val context = LocalContext.current
     var personas by remember {
         mutableStateOf(loadPersonasFromPrefs(context).map { it.toEditable() })

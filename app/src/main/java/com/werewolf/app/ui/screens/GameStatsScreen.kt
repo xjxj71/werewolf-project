@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.werewolf.app.ui.GameStatsViewModel
 import com.werewolf.app.ui.components.GlassCard
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import com.werewolf.app.ui.theme.WerewolfTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,6 +50,7 @@ fun GameStatsScreen(
     onReplay: (gameId: Long) -> Unit,
     viewModel: GameStatsViewModel = hiltViewModel()
 ) {
+    SetStatusBarIcons(darkIcons = true)
     val results by viewModel.results.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val selectedMode by viewModel.selectedMode.collectAsState()

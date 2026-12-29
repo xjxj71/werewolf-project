@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.werewolf.app.ui.ReplayViewModel
 import com.werewolf.app.ui.components.GlassCard
+import com.werewolf.app.ui.theme.SetStatusBarIcons
 import com.werewolf.engine.model.Role
 
 @Composable
@@ -50,6 +53,7 @@ fun ReplayScreen(
     onBack: () -> Unit,
     viewModel: ReplayViewModel = hiltViewModel()
 ) {
+    SetStatusBarIcons(darkIcons = true)
     val sessionInfo by viewModel.sessionInfo.collectAsState()
     val players by viewModel.players.collectAsState()
     val rounds by viewModel.rounds.collectAsState()
@@ -63,6 +67,8 @@ fun ReplayScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
         Row(
             modifier = Modifier

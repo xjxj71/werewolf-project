@@ -145,7 +145,7 @@ fun GameBoardContent(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+    Box(modifier = Modifier.fillMaxSize()) {
         // Atmosphere background based on phase
         if (isNightPhase) {
             NightSkyBackground(modifier = Modifier.fillMaxSize())
@@ -153,7 +153,7 @@ fun GameBoardContent(
             SunshineBackground(modifier = Modifier.fillMaxSize())
         }
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
             PhaseHeader(
                 isNightPhase = isNightPhase,
                 phaseText = headerText,

@@ -18,12 +18,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -42,8 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -93,13 +96,14 @@ fun RoleRevealScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .navigationBarsPadding()
                 .padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Spacer(modifier = Modifier.height(40.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 text = if (isFlipped) "身份仅你可见，点击卡牌可隐藏" else "点击卡牌查看你的身份",
@@ -113,13 +117,19 @@ fun RoleRevealScreen(
             Box(
                 modifier = Modifier
                     .width(200.dp)
-                    .height(280.dp)
+                    .heightIn(min = 280.dp)
+                    .clip(MaterialTheme.shapes.large)
                     .graphicsLayer {
                         rotationY = rotation
                         cameraDistance = 12f * density
                     }
-                    .semantics { contentDescription = if (isFlipped) "隐藏身份牌" else "翻开身份牌" }
-                    .clickable(role = Role.Button) { isFlipped = !isFlipped },
+                    .semantics(mergeDescendants = true) {
+                        stateDescription = if (isFlipped) "已翻开" else "未翻开"
+                    }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (isFlipped) "隐藏身份牌" else "翻开身份牌"
+                    ) { isFlipped = !isFlipped },
                 contentAlignment = Alignment.Center
             ) {
                 // Glow behind card when flipped
@@ -169,7 +179,10 @@ fun RoleRevealScreen(
                             .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(roleEmoji, fontSize = 56.sp)
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
@@ -201,7 +214,7 @@ fun RoleRevealScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Button(
                 onClick = onConfirm,

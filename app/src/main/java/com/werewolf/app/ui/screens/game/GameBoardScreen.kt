@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -36,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,8 +86,8 @@ fun GameBoardContent(
     val leftPlayers = players.take(players.size / 2)
     val rightPlayers = players.drop(players.size / 2)
 
-    var showActionModal by remember { mutableStateOf(false) }
-    var selectedTarget by remember { mutableStateOf<Int?>(null) }
+    var showActionModal by rememberSaveable { mutableStateOf(false) }
+    var selectedTarget by rememberSaveable { mutableStateOf<Int?>(null) }
     var showAudioDialog by remember { mutableStateOf(false) }
 
     // 对局总计时（每秒刷新）
@@ -129,8 +132,9 @@ fun GameBoardContent(
 
     val chatListState = rememberLazyListState()
     LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) {
-            chatListState.animateScrollToItem(state.messages.size - 1)
+        val stickToBottom = !chatListState.canScrollForward
+        if (stickToBottom && state.messages.isNotEmpty()) {
+            chatListState.animateScrollToItem(state.messages.lastIndex)
         }
     }
 
@@ -186,6 +190,7 @@ fun GameBoardContent(
                     modifier = Modifier
                         .width(54.dp)
                         .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
                         .padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -235,6 +240,7 @@ fun GameBoardContent(
                     modifier = Modifier
                         .width(54.dp)
                         .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
                         .padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -265,117 +271,106 @@ fun GameBoardContent(
             )
         }
 
-        // Night action modal
-        if (needsAction) {
-            val modalConfig = buildNightActionConfig(state)
-            ActionModal(
-                visible = showActionModal,
-                config = modalConfig,
-                selectedIndex = selectedTarget,
-                onSelectPlayer = { selectedTarget = it },
-                onConfirm = {
-                    selectedTarget?.let { target ->
-                        onPlayerAction(target)
-                        showActionModal = false
-                    }
-                },
-                onSkip = {
-                    onSkipAction()
+        // 四个通用弹窗常驻组合，用 visible 驱动单层 AnimatedVisibility，保证退场动画可播放
+        val nightModalConfig = buildNightActionConfig(state)
+        ActionModal(
+            visible = needsAction && showActionModal,
+            config = nightModalConfig,
+            selectedIndex = selectedTarget,
+            onSelectPlayer = { selectedTarget = it },
+            onConfirm = {
+                selectedTarget?.let { target ->
+                    onPlayerAction(target)
                     showActionModal = false
-                },
-                onDismiss = {}
-            )
-        }
+                }
+            },
+            onSkip = {
+                onSkipAction()
+                showActionModal = false
+            },
+            onDismiss = {}
+        )
 
-        // Vote modal
-        if (needsVote) {
-            val voteConfig = ActionModalConfig(
-                title = if (state.phase == GameState.Phase.PK_VOTING) "⚔️ PK投票" else "🗮️ 投票放逐",
-                hint = "选择你要投票放逐的玩家",
+        val voteConfig = ActionModalConfig(
+            title = if (state.phase == GameState.Phase.PK_VOTING) "⚔️ PK投票" else "🗮️ 投票放逐",
+            hint = "选择你要投票放逐的玩家",
+            players = state.votableTargets.map { p ->
+                PlayerSlotData(p.index, p.emoji, p.name, !p.isAlive)
+            },
+            showSkipButton = true,
+            skipText = "弃票"
+        )
+        ActionModal(
+            visible = needsVote && showActionModal,
+            config = voteConfig,
+            selectedIndex = selectedTarget,
+            onSelectPlayer = { selectedTarget = it },
+            onConfirm = {
+                selectedTarget?.let { target ->
+                    onVote(target)
+                    showActionModal = false
+                }
+            },
+            onSkip = {
+                onVote(-1)
+                showActionModal = false
+            },
+            onDismiss = {}
+        )
+
+        ActionModal(
+            visible = needsHunterShoot && showActionModal,
+            config = ActionModalConfig(
+                title = "🔫 猎人开枪",
+                hint = "你已出局，选择要带走的玩家（被毒杀时无法开枪）",
                 players = state.votableTargets.map { p ->
                     PlayerSlotData(p.index, p.emoji, p.name, !p.isAlive)
                 },
                 showSkipButton = true,
-                skipText = "弃票"
-            )
-            ActionModal(
-                visible = showActionModal,
-                config = voteConfig,
-                selectedIndex = selectedTarget,
-                onSelectPlayer = { selectedTarget = it },
-                onConfirm = {
-                    selectedTarget?.let { target ->
-                        onVote(target)
-                        showActionModal = false
-                    }
-                },
-                onSkip = {
-                    onVote(-1)
+                skipText = "不开枪"
+            ),
+            selectedIndex = selectedTarget,
+            onSelectPlayer = { selectedTarget = it },
+            onConfirm = {
+                selectedTarget?.let { target ->
+                    onHunterShoot(target)
                     showActionModal = false
-                },
-                onDismiss = {}
-            )
-        }
+                }
+            },
+            onSkip = {
+                // 不开枪也需要结束等待，复用开枪入口传 -1 表示放弃
+                onHunterShoot(-1)
+                showActionModal = false
+            },
+            onDismiss = {}
+        )
 
-        // Hunter shoot modal
-        if (needsHunterShoot) {
-            ActionModal(
-                visible = showActionModal,
-                config = ActionModalConfig(
-                    title = "🔫 猎人开枪",
-                    hint = "你已出局，选择要带走的玩家（被毒杀时无法开枪）",
-                    players = state.votableTargets.map { p ->
-                        PlayerSlotData(p.index, p.emoji, p.name, !p.isAlive)
-                    },
-                    showSkipButton = true,
-                    skipText = "不开枪"
-                ),
-                selectedIndex = selectedTarget,
-                onSelectPlayer = { selectedTarget = it },
-                onConfirm = {
-                    selectedTarget?.let { target ->
-                        onHunterShoot(target)
-                        showActionModal = false
-                    }
+        ActionModal(
+            visible = needsWolfKingTake && showActionModal,
+            config = ActionModalConfig(
+                title = "👑 狼王带人",
+                hint = "你已出局，选择要带走的玩家",
+                players = state.votableTargets.map { p ->
+                    PlayerSlotData(p.index, p.emoji, p.name, !p.isAlive)
                 },
-                onSkip = {
-                    // 不开枪也需要结束等待，复用开枪入口传 -1 表示放弃
-                    onHunterShoot(-1)
+                showSkipButton = true,
+                skipText = "不带走"
+            ),
+            selectedIndex = selectedTarget,
+            onSelectPlayer = { selectedTarget = it },
+            onConfirm = {
+                selectedTarget?.let { target ->
+                    onWolfKingTake(target)
                     showActionModal = false
-                },
-                onDismiss = {}
-            )
-        }
-
-        // Wolf king take-someone modal
-        if (needsWolfKingTake) {
-            ActionModal(
-                visible = showActionModal,
-                config = ActionModalConfig(
-                    title = "👑 狼王带人",
-                    hint = "你已出局，选择要带走的玩家",
-                    players = state.votableTargets.map { p ->
-                        PlayerSlotData(p.index, p.emoji, p.name, !p.isAlive)
-                    },
-                    showSkipButton = true,
-                    skipText = "不带走"
-                ),
-                selectedIndex = selectedTarget,
-                onSelectPlayer = { selectedTarget = it },
-                onConfirm = {
-                    selectedTarget?.let { target ->
-                        onWolfKingTake(target)
-                        showActionModal = false
-                    }
-                },
-                onSkip = {
-                    // 放弃带人也需结束等待，传 -1 表示放弃
-                    onWolfKingTake(-1)
-                    showActionModal = false
-                },
-                onDismiss = {}
-            )
-        }
+                }
+            },
+            onSkip = {
+                // 放弃带人也需结束等待，传 -1 表示放弃
+                onWolfKingTake(-1)
+                showActionModal = false
+            },
+            onDismiss = {}
+        )
 
         // Witch special panel
         WitchPanel(

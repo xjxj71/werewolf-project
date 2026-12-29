@@ -1,5 +1,6 @@
 package com.werewolf.app.ui.screens.game
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -11,15 +12,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,6 +49,27 @@ fun GameScreen(
     onPlayAgain: (Int) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    var showExitConfirm by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = true) { showExitConfirm = true }
+    if (showExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirm = false },
+            title = { Text("退出当前对局？") },
+            text = { Text("当前对局进度已自动保存，可在首页选择继续游戏。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitConfirm = false
+                        onBackToMenu()
+                    }
+                ) { Text("退出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitConfirm = false }) { Text("继续游戏") }
+            }
+        )
+    }
 
     // 游戏启动：Idle/Configuring 状态时开始游戏
     if (uiState is GameUiState.Idle || uiState is GameUiState.Configuring) {

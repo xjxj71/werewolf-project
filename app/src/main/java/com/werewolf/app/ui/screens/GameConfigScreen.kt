@@ -31,6 +31,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -101,9 +104,6 @@ fun GameConfigScreen(
             }
         }
     }
-
-    val isValidationFailed = selectedBoard == 12 &&
-        roleStates["guard"] != true && roleStates["idiot"] != true
 
     Column(
         modifier = Modifier
@@ -270,15 +270,8 @@ fun GameConfigScreen(
             )
 
             roles.forEach { role ->
-                val key = when (role.name) {
-                    "预言家" -> "seer"
-                    "女巫" -> "witch"
-                    "猎人" -> "hunter"
-                    "守卫" -> "guard"
-                    "白痴" -> "idiot"
-                    else -> ""
-                }
-                val isOn = roleStates[key] ?: role.defaultOn
+                // 第四神合并为单个单选分段行，跳过一次重复的“白痴”行
+                if (role.name == "白痴") return@forEach
 
                 Row(
                     modifier = Modifier
@@ -292,7 +285,7 @@ fun GameConfigScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "${role.emoji} ${role.name}",
+                        if (role.alwaysOn) "${role.emoji} ${role.name}" else "${role.emoji} 第四神",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium
                     )
@@ -303,21 +296,37 @@ fun GameConfigScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        FilterChip(
-                            selected = isOn,
-                            onClick = {
-                                roleStates[key] = true
-                                if (key == "guard") roleStates["idiot"] = false
-                                if (key == "idiot") roleStates["guard"] = false
-                            },
-                            label = { Text(if (isOn) "已选择" else "选择") }
-                        )
+                        SingleChoiceSegmentedButtonRow {
+                            SegmentedButton(
+                                selected = roleStates["guard"] == true,
+                                onClick = {
+                                    roleStates["guard"] = true
+                                    roleStates["idiot"] = false
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                            ) {
+                                Text("守卫", maxLines = 1)
+                            }
+                            SegmentedButton(
+                                selected = roleStates["idiot"] == true,
+                                onClick = {
+                                    roleStates["idiot"] = true
+                                    roleStates["guard"] = false
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                            ) {
+                                Text("白痴", maxLines = 1)
+                            }
+                        }
                     }
                 }
             }
         }
 
-        Box(modifier = Modifier.padding(16.dp).navigationBarsPadding()) {
+        Column(
+            modifier = Modifier.padding(16.dp).navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Button(
                 onClick = {
                     val hasGuard = roleStates["guard"] == true
@@ -325,22 +334,11 @@ fun GameConfigScreen(
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
-                enabled = !isValidationFailed,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
             ) {
                 Text(if (isSpectator) "开始观战 →" else "选择座位 →", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-            if (isValidationFailed) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "⚠️ 守卫和白痴至少选择一个",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center
-                )
             }
         }
     }

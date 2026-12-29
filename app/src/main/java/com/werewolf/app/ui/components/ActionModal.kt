@@ -6,8 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,8 +67,8 @@ fun ActionModal(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut()
+        enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { it })
     ) {
         Box(
             modifier = modifier
@@ -78,102 +80,91 @@ fun ActionModal(
                 ) { onDismiss() },
             contentAlignment = Alignment.BottomCenter
         ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxModalHeight)
+                    .shadow(
+                        elevation = 16.dp,
+                        shape = ModalShape,
+                        ambientColor = Color.Black.copy(alpha = 0.3f)
+                    )
+                    .background(colors.surface, ModalShape)
+                    // 拦截面板内点击，避免冒泡触发外层遮罩的 onDismiss，且不额外产生点击语义节点
+                    .pointerInput(Unit) { detectTapGestures {} }
+                    .padding(16.dp)
             ) {
-                Column(
+                Text(
+                    text = config.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = maxModalHeight)
-                        .shadow(
-                            elevation = 16.dp,
-                            shape = ModalShape,
-                            ambientColor = Color.Black.copy(alpha = 0.3f)
-                        )
-                        .background(colors.surface, ModalShape)
-                        .clickable(
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() }
-                        ) {}
-                        .padding(16.dp)
+                        .background(colors.surfaceVariant, HintShape)
+                        .padding(10.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(20.dp)
+                            .background(colors.primary)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = config.title,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.primary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        text = config.hint,
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariant,
+                        textAlign = TextAlign.Start
                     )
+                }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.surfaceVariant, HintShape)
-                            .border(
-                                width = 0.dp,
-                                color = Color.Transparent,
-                                shape = HintShape
-                            )
-                            .padding(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height(20.dp)
-                                .background(colors.primary)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = config.hint,
-                            fontSize = 12.sp,
-                            color = colors.onSurfaceVariant,
-                            textAlign = TextAlign.Start
-                        )
-                    }
+                PlayerSelectionGrid(
+                    players = config.players,
+                    selectedIndex = selectedIndex,
+                    onSelect = onSelectPlayer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                    PlayerSelectionGrid(
-                        players = config.players,
-                        selectedIndex = selectedIndex,
-                        onSelect = onSelectPlayer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                    )
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = colors.outline
+                )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = colors.outline
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (config.showSkipButton) {
-                            WerewolfSecondaryButton(
-                                onClick = onSkip,
-                                text = config.skipText,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        WerewolfPrimaryButton(
-                            onClick = onConfirm,
-                            text = config.confirmText,
-                            enabled = selectedIndex != null,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (config.showSkipButton) {
+                        WerewolfSecondaryButton(
+                            onClick = onSkip,
+                            text = config.skipText,
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    WerewolfPrimaryButton(
+                        onClick = onConfirm,
+                        text = config.confirmText,
+                        enabled = selectedIndex != null,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

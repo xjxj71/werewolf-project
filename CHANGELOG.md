@@ -1,5 +1,39 @@
 # 更新日志
 
+## v1.1.0 (2026-12-29)
+
+### 界面与设计系统
+- **配色实色化**：`colorScheme` 槽位改为实色（`WolfSurfaceVariant` / `WolfSelectedContainer` / `WolfOutlineStrong` 等），`GlassCard` 改用实色卡片 + 统一圆角，新增输入框、语义文字色（成功/危险/金色/强调）token
+- **主按钮规范**：渐变色、最小高度 48dp、禁用态置灰；`Type.kt` 补齐 `displayMedium / displaySmall / headlineSmall` 槽位
+- **第四神选择改分段控件**：12 人局「守卫 / 白痴」由单选列表改为 `SegmentedButton`
+- **返回与退出确认**：对局中按系统返回弹出「退出当前对局？」确认框；弹层改为单层动画并拦截穿透点击
+- **加载/错误/空状态**：开局失败可重试；回放页、战绩页、设置页补齐加载态、错误态与空态；设置首次加载加保护
+
+### 对局与数据
+- **遗言状态建模**：遗言改为 `lastWordsContent / lastWordsGenerating` 状态，去掉白天发言反查与重复输入框
+- **修复天亮死者显示为平安夜**：天亮阶段保留本轮死者，不再把有死者的夜晚显示成平安夜
+- **设置保存事务化**：配置写入包裹 `NonCancellable`，11 项写库成功后才应用到 API 配置；Key 为空或写库失败分别提示，避免保存后立即返回丢配置
+- **女巫毒杀网格限高**：毒药目标网格限高可滚动，确认按钮不再被挤出屏幕
+
+### 动效与性能
+- **减少动态效果**：设置页两个开关（减少动态效果 / 低性能模式）立即生效，粒子、彩带、天亮过渡、转场动画统一响应 `LocalReduceMotion`
+- **动画值下沉绘制层**：计时独立组件、头像/阶段头动画改用 `graphicsLayer` / `offset` / `Canvas`，减少重组
+- **天亮过渡卡**：1.8s 过渡 + 进度条，带无障碍语义播报
+- **彩带修复**：结算彩带改 `withFrameNanos` 3 秒、移到结算页最上层
+- **小屏适配**：首页、角色揭示页可滚动，输入区/聊天列表贴底逻辑修正
+
+### 无障碍与系统
+- 头像、开关行、滑条、弹层补充 `contentDescription` 与单焦点语义
+- **edge-to-edge**：启用 `enableEdgeToEdge`，各页面状态栏图标颜色随深浅背景自适应，修正背景未铺到状态栏与底部按钮被导航栏遮挡的问题
+- 清理未使用权限 `RECORD_AUDIO`、删除零调用死代码（SpectatorScreen / SpectatorViewModel / WolfExplodeOverlay / VoteResultModal / FloatingParticles / PulsingRing / TypingIndicator），`SpeechInput` 重命名为 `ChatTextInput`
+- `design.md` 同步真实实现（观战链路、倍速档位、人设分配说明），新增「v1.1 候选规划（未实现）」
+- 新增 `README.md`
+- 版本号 1.0.9/9 → 1.1.0/10
+
+### 改动文件
+- app：`ui/theme/*`（Color / WerewolfTheme / Type / Motion / SystemBars）、`ui/components/*`、`ui/screens/*`、`ui/screens/game/*`、`MainActivity.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`
+- 其它：`design.md`、`CHANGELOG.md`、`README.md`、`docs/plans/2026-12-29-ui-optimization-plan.md`
+
 ## v1.0.9 (2026-12-26)
 
 ### 发言文字与语音同步

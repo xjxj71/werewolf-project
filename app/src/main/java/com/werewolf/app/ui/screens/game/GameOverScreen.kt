@@ -132,7 +132,7 @@ fun GameOverScreen(
                     fontSize = 26.sp,
                     fontWeight = FontWeight.ExtraBold,
                     brush = Brush.linearGradient(
-                        listOf(extra.gold, extra.goldGlow, extra.gold)
+                        listOf(extra.goldText, extra.gold, extra.goldText)
                     )
                 ),
                 modifier = Modifier.graphicsLayer { alpha = titleGlow }
@@ -164,7 +164,7 @@ fun GameOverScreen(
                                         text = if (humanWon) "🌟 你的身份: ${humanRole.emoji} ${humanRole.displayName} — 你赢了！"
                            else "💔 你的身份: ${humanRole.emoji} ${humanRole.displayName} — 惜败",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (humanWon) extra.gold else MaterialTheme.colorScheme.error
+                    color = if (humanWon) extra.goldText else extra.dangerText
                 )
             }
 
@@ -175,9 +175,9 @@ fun GameOverScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                StatBadge(label = "总轮数", value = "$rounds", color = extra.accentCyan)
+                StatBadge(label = "总轮数", value = "$rounds", color = extra.accentText)
                 StatBadge(label = "狼人", value = "${wolfCount}", color = extra.roleWolf)
-                StatBadge(label = "好人", value = "${goodCount}", color = extra.roleVillager)
+                StatBadge(label = "好人", value = "${goodCount}", color = extra.successText)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -188,13 +188,13 @@ fun GameOverScreen(
             ) {
                 TeamColumn(
                     title = "好人阵营",
-                    titleColor = MaterialTheme.colorScheme.tertiary,
+                    titleColor = extra.successText,
                     players = goodPlayers,
                     modifier = Modifier.weight(1f)
                 )
                 TeamColumn(
                     title = "狼人阵营",
-                    titleColor = MaterialTheme.colorScheme.error,
+                    titleColor = extra.dangerText,
                     players = wolfPlayers,
                     modifier = Modifier.weight(1f)
                 )
@@ -255,7 +255,6 @@ private fun TeamColumn(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .alpha(if (p.isAlive) 1f else 0.5f)
                         .background(
                             MaterialTheme.colorScheme.surfaceVariant,
                             RoundedCornerShape(8.dp)
@@ -263,7 +262,11 @@ private fun TeamColumn(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(p.emoji, fontSize = 16.sp)
+                    Text(
+                        p.emoji,
+                        fontSize = 16.sp,
+                        modifier = Modifier.alpha(if (p.isAlive) 1f else 0.5f)
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
@@ -281,7 +284,11 @@ private fun TeamColumn(
                     }
                     if (!p.isAlive) {
                         Spacer(modifier = Modifier.weight(1f))
-                        Text("💀", fontSize = 12.sp)
+                        Text(
+                            "出局",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WerewolfTheme.extraColors.dangerText
+                        )
                     }
                 }
             }

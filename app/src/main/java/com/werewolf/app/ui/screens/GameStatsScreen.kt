@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.werewolf.app.ui.GameStatsViewModel
 import com.werewolf.app.ui.components.GlassCard
+import com.werewolf.app.ui.theme.WerewolfTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,7 +138,7 @@ fun GameStatsScreen(
                                         "${stats.winRate}%",
                                         fontSize = 28.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.tertiary
+                                        color = WerewolfTheme.extraColors.successText
                                     )
                                     Text(
                                         "胜率",
@@ -227,8 +228,8 @@ fun GameStatsScreen(
                                     } else {
                                         Text(
                                             if (stat.isWin) "胜利" else "失败",
-                                            color = if (stat.isWin) MaterialTheme.colorScheme.tertiary
-                                            else MaterialTheme.colorScheme.error,
+                                            color = if (stat.isWin) WerewolfTheme.extraColors.successText
+                                            else WerewolfTheme.extraColors.dangerText,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }

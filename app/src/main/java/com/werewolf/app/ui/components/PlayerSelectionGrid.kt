@@ -2,7 +2,6 @@ package com.werewolf.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,10 +21,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.werewolf.app.ui.theme.WerewolfTheme
@@ -78,14 +78,23 @@ fun PlayerSelectionGrid(
                     .semantics(mergeDescendants = true) {
                         contentDescription = "${player.index}号，${player.name}" +
                                 if (player.isDead) "，已出局" else if (isSelected) "，已选中" else "，可选择"
-                        selected = isSelected
                     }
-                    .then(
-                        if (!player.isDead) Modifier.clickable(role = Role.Button) { onSelect(player.index) }
-                        else Modifier
+                    .selectable(
+                        selected = isSelected,
+                        enabled = !player.isDead,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(player.index) }
                     )
                     .padding(horizontal = 4.dp, vertical = 10.dp)
             ) {
+                Text(
+                    text = "${player.index}号",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center
+                )
                 Text(
                     text = player.emoji,
                     fontSize = 22.sp,
@@ -93,15 +102,10 @@ fun PlayerSelectionGrid(
                 )
                 Text(
                     text = player.name,
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "${player.index}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
             }

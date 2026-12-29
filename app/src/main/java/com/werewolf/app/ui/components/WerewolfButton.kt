@@ -3,10 +3,10 @@ package com.werewolf.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -17,12 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.werewolf.app.ui.theme.WerewolfTheme
-
-private val ButtonShape = RoundedCornerShape(12.dp)
 
 @Composable
 fun WerewolfPrimaryButton(
@@ -32,29 +30,37 @@ fun WerewolfPrimaryButton(
     enabled: Boolean = true
 ) {
     val extraColors = WerewolfTheme.extraColors
+    val buttonShape = MaterialTheme.shapes.large
     val gradient = Brush.horizontalGradient(
-        colors = listOf(extraColors.gradientStart, extraColors.gradientEnd)
+        colors = listOf(extraColors.gradientStart, extraColors.buttonGradientEnd)
     )
     Button(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp),
+            .heightIn(min = 48.dp),
         enabled = enabled,
-        shape = ButtonShape,
-        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-        contentPadding = ButtonDefaults.TextButtonContentPadding
+        shape = buttonShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            disabledContainerColor = Color.Transparent
+        ),
+        contentPadding = PaddingValues(0.dp)
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(brush = gradient, shape = ButtonShape),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+                    .background(brush = gradient, shape = buttonShape)
+            )
             Text(
                 text = text,
-                color = Color.White,
-                fontSize = 13.sp,
+                color = if (enabled) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -71,8 +77,8 @@ fun WerewolfSecondaryButton(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp),
-        shape = ButtonShape,
+            .heightIn(min = 48.dp),
+        shape = MaterialTheme.shapes.large,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
         ),
@@ -81,8 +87,7 @@ fun WerewolfSecondaryButton(
         Text(
             text = text,
             color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
+            style = MaterialTheme.typography.labelLarge
         )
     }
 }

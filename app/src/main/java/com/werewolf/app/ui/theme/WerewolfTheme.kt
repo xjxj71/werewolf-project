@@ -17,24 +17,24 @@ private val LightColorScheme = lightColorScheme(
     onPrimaryContainer = WolfPurpleOnSurface,
     secondary = WolfPurpleLight,
     onSecondary = WolfWhite,
-    secondaryContainer = WolfPurpleCardHover,
-    onSecondaryContainer = WolfPurpleOnSurface,
+    secondaryContainer = WolfSelectedContainer,
+    onSecondaryContainer = WolfOnSelectedContainer,
     tertiary = WolfSuccess,
     onTertiary = WolfWhite,
     tertiaryContainer = WolfSuccessLight,
-    onTertiaryContainer = WolfPurpleOnSurface,
+    onTertiaryContainer = OnTertiaryContainerText,
     error = WolfDanger,
     onError = WolfWhite,
     errorContainer = WolfDangerLight,
-    onErrorContainer = WolfDanger,
+    onErrorContainer = OnErrorContainerText,
     background = WolfPurpleSurface,
     onBackground = WolfPurpleOnSurface,
     surface = WolfWhite,
     onSurface = WolfPurpleOnSurface,
-    surfaceVariant = WolfPurpleCardBg,
+    surfaceVariant = WolfSurfaceVariant,
     onSurfaceVariant = WolfPurpleSecondaryText,
-    outline = WolfPurpleBorder,
-    outlineVariant = WolfPurpleBorder
+    outline = WolfOutlineStrong,
+    outlineVariant = WolfOutlineSoft
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -44,8 +44,8 @@ private val DarkColorScheme = darkColorScheme(
     onPrimaryContainer = WolfNightText,
     secondary = WolfNightAccentLight,
     onSecondary = WolfNightBg,
-    secondaryContainer = WolfNightCardHover,
-    onSecondaryContainer = WolfNightText,
+    secondaryContainer = WolfNightSelectedContainer,
+    onSecondaryContainer = WolfNightOnSelectedContainer,
     tertiary = WolfSuccess,
     onTertiary = WolfWhite,
     tertiaryContainer = WolfSuccessLight,
@@ -58,10 +58,10 @@ private val DarkColorScheme = darkColorScheme(
     onBackground = WolfNightText,
     surface = WolfNightSurface,
     onSurface = WolfNightText,
-    surfaceVariant = WolfNightCardBg,
+    surfaceVariant = WolfNightSurfaceVariant,
     onSurfaceVariant = WolfNightSecondaryText,
-    outline = WolfNightBorder,
-    outlineVariant = WolfNightBorder
+    outline = WolfNightOutlineStrong,
+    outlineVariant = WolfNightOutlineSoft
 )
 
 @Immutable
@@ -72,10 +72,11 @@ data class WerewolfExtraColors(
     val goldGlow: Color = WolfGoldGlow,
     val successLight: Color = WolfSuccessLight,
     val dangerLight: Color = WolfDangerLight,
-    val cardBg: Color = WolfPurpleCardBg,
-    val cardHover: Color = WolfPurpleCardHover,
+    val cardBg: Color = WolfCardBgSolid,
+    val cardHover: Color = WolfSelectedContainer,
     val gradientStart: Color = WolfGradientStart,
     val gradientEnd: Color = WolfGradientEnd,
+    val buttonGradientEnd: Color = ButtonGradientEnd,
     val phaseNightStart: Color = WolfNightPhaseStart,
     val phaseNightEnd: Color = WolfNightPhaseEnd,
     val phaseDayStart: Color = WolfDayPhaseStart,
@@ -133,19 +134,25 @@ data class WerewolfExtraColors(
     val accentCyan: Color = AccentCyan,
     val accentPink: Color = AccentPink,
     val accentEmerald: Color = AccentEmerald,
-    val accentAmber: Color = AccentAmber
+    val accentAmber: Color = AccentAmber,
+
+    // 高对比度文字语义色
+    val successText: Color = SuccessText,
+    val dangerText: Color = DangerText,
+    val goldText: Color = GoldText,
+    val accentText: Color = AccentText
 )
 
 val LocalWerewolfColors = staticCompositionLocalOf { WerewolfExtraColors() }
 
 private val LightExtraColors = WerewolfExtraColors(
-    cardBg = WolfPurpleCardBg,
-    cardHover = WolfPurpleCardHover
+    cardBg = WolfCardBgSolid,
+    cardHover = WolfSelectedContainer
 )
 
 private val DarkExtraColors = WerewolfExtraColors(
-    cardBg = WolfNightCardBg,
-    cardHover = WolfNightCardHover
+    cardBg = WolfNightSurfaceVariant,
+    cardHover = WolfNightSelectedContainer
 )
 
 @Composable

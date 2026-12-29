@@ -118,13 +118,13 @@ fun DaybreakOverlay(
                     Text(
                         text = "🌙 昨晚是平安夜",
                         fontSize = 16.sp,
-                        color = WolfSuccess
+                        color = WerewolfTheme.extraColors.successText
                     )
                 } else {
                     Text(
                         text = "昨晚的死者",
                         fontSize = 16.sp,
-                        color = WolfDayPhaseText.copy(alpha = 0.7f)
+                        color = WolfDayPhaseText
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     deadPlayers.forEach { player ->
@@ -143,7 +143,7 @@ fun DaybreakOverlay(
                             Text(
                                 text = "☠️ 出局",
                                 fontSize = 14.sp,
-                                color = WolfDanger
+                                color = WerewolfTheme.extraColors.dangerText
                             )
                         }
                     }

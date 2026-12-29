@@ -121,7 +121,7 @@ fun WitchPanel(
                             "今晚的受害者: ${victimPlayer.emoji} ${victimPlayer.name}",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.error
+                            color = extra.dangerText
                         )
                     }
                 }

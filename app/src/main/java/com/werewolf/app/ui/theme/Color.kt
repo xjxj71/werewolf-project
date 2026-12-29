@@ -15,6 +15,19 @@ val WolfPurpleCardHover = Color(0x149333EA)
 val WolfPurpleBorder = Color(0x267C3AED)
 val WolfWhite = Color(0xFFFFFFFF)
 
+// Solid surface / container tokens
+val WolfSurfaceVariant = Color(0xFFF3F0FF)
+val WolfSelectedContainer = Color(0xFFEDE9FE)
+val WolfOnSelectedContainer = Color(0xFF4C1D95)
+val WolfOutlineStrong = Color(0xFFB8A9E0)
+val WolfOutlineSoft = Color(0xFFE5DEF8)
+val WolfCardBgSolid = Color(0xFFF7F4FF)
+val WolfNightSurfaceVariant = Color(0xFF1E293B)
+val WolfNightSelectedContainer = Color(0xFF4C1D95)
+val WolfNightOnSelectedContainer = Color(0xFFEDE9FE)
+val WolfNightOutlineStrong = Color(0xFF6D5FA8)
+val WolfNightOutlineSoft = Color(0xFF3B3355)
+
 // ═══════════════════════════════════════════
 // Dark (Night) mode
 // ═══════════════════════════════════════════
@@ -41,11 +54,20 @@ val WolfGoldGlow = Color(0x4DF59E0B)
 val WolfToggleOff = Color(0xFFD1D5DB)
 val WolfNightToggleOff = Color(0xFF4B5563)
 
+// 高对比度文字语义色（满足 WCAG AA 4.5:1）
+val SuccessText = Color(0xFF047857)
+val DangerText = Color(0xFFB91C1C)
+val GoldText = Color(0xFFB45309)
+val AccentText = Color(0xFF0E7490)
+val OnErrorContainerText = Color(0xFF991B1B)
+val OnTertiaryContainerText = Color(0xFF065F46)
+
 // ═══════════════════════════════════════════
 // Gradient endpoints
 // ═══════════════════════════════════════════
 val WolfGradientStart = Color(0xFF7C3AED)
 val WolfGradientEnd = Color(0xFFEC4899)
+val ButtonGradientEnd = Color(0xFFDB2777)
 val WolfNightPhaseStart = Color(0xFF0D1B2A)
 val WolfNightPhaseEnd = Color(0xFF1A0A2E)
 val WolfDayPhaseStart = Color(0xFFFFF7ED)

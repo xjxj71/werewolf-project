@@ -223,8 +223,9 @@ private fun RolesTab() {
                             Text(
                                 text = role.camp,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isWolf) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.tertiary
+                                fontSize = 11.sp,
+                                color = if (isWolf) WerewolfTheme.extraColors.dangerText
+                                else WerewolfTheme.extraColors.successText
                             )
                         }
                     }

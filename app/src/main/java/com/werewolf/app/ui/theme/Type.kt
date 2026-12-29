@@ -11,6 +11,16 @@ val WerewolfTypography = Typography(
         fontWeight = FontWeight.ExtraBold,
         lineHeight = 44.sp
     ),
+    displayMedium = TextStyle(
+        fontSize = 28.sp,
+        fontWeight = FontWeight.Bold,
+        lineHeight = 36.sp
+    ),
+    displaySmall = TextStyle(
+        fontSize = 24.sp,
+        fontWeight = FontWeight.Bold,
+        lineHeight = 32.sp
+    ),
     headlineLarge = TextStyle(
         fontSize = 28.sp,
         fontWeight = FontWeight.Bold,
@@ -20,6 +30,11 @@ val WerewolfTypography = Typography(
         fontSize = 20.sp,
         fontWeight = FontWeight.Bold,
         lineHeight = 28.sp
+    ),
+    headlineSmall = TextStyle(
+        fontSize = 22.sp,
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 30.sp
     ),
     titleLarge = TextStyle(
         fontSize = 18.sp,

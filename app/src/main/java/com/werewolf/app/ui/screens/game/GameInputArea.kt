@@ -100,10 +100,10 @@ fun GameInputArea(
                 )
             }
             state.phase == GameState.Phase.DAY_SPEECH && state.needsInput -> {
-                SpeechInput(onSendMessage = onSendMessage, isProcessing = state.isProcessing)
+                ChatTextInput(onSendMessage = onSendMessage, isProcessing = state.isProcessing)
             }
             state.phase == GameState.Phase.PK_SPEECH && state.needsInput -> {
-                SpeechInput(onSendMessage = onSendMessage, isProcessing = state.isProcessing)
+                ChatTextInput(onSendMessage = onSendMessage, isProcessing = state.isProcessing)
             }
             // 女巫有专属面板；猎枪/狼王有专属弹窗
             state.needsInput && isNightPhase &&
@@ -146,7 +146,7 @@ fun GameInputArea(
 }
 
 @Composable
-private fun SpeechInput(
+private fun ChatTextInput(
     onSendMessage: (String) -> Unit,
     isProcessing: Boolean = false
 ) {

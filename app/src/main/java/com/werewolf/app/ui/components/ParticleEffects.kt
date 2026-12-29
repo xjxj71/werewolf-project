@@ -1,6 +1,5 @@
 package com.werewolf.app.ui.components
 
-import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -30,7 +29,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.werewolf.app.service.MotionPrefs
 import com.werewolf.app.ui.theme.*
-import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -144,36 +142,6 @@ fun ConfettiOverlay(modifier: Modifier = Modifier, isActive: Boolean = true, par
             }
         }
     }
-}
-
-data class FloatingParticle(val bx: Float, val by: Float, val r: Float, val spd: Float, val ph: Float, val c: Color, val a: Float)
-
-@Composable
-fun FloatingParticles(modifier: Modifier = Modifier, count: Int = 25) {
-    val particles = remember {
-        val cs = listOf(WolfPurpleLight, AccentPink, AccentCyan, AccentAmber, WolfGoldLight, AccentEmerald)
-        List(count) { FloatingParticle(Random.nextFloat(), Random.nextFloat(), Random.nextFloat() * 3f + 1f, Random.nextFloat() * 0.5f + 0.3f, Random.nextFloat() * 360f, cs[Random.nextInt(cs.size)], Random.nextFloat() * 0.3f + 0.1f) }
-    }
-    val t = rememberInfiniteTransition(label = "float")
-    val time by t.animateFloat(0f, 360f, infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart), label = "ft")
-    Canvas(modifier = modifier.fillMaxSize()) {
-        particles.forEach { p ->
-            val ox = sin(Math.toRadians((time * p.spd + p.ph).toDouble())).toFloat() * 20f
-            val oy = cos(Math.toRadians((time * p.spd * 0.7f + p.ph).toDouble())).toFloat() * 15f
-            val x = p.bx * size.width + ox; val y = p.by * size.height + oy
-            drawCircle(p.c.copy(alpha = p.a * 0.3f), p.r * 3f, Offset(x, y))
-            drawCircle(p.c.copy(alpha = p.a), p.r, Offset(x, y))
-        }
-    }
-}
-
-@Composable
-fun PulsingRing(modifier: Modifier = Modifier, color: Color = PulseGold, isActive: Boolean = true) {
-    if (!isActive) return
-    val t = rememberInfiniteTransition(label = "pulse")
-    val sc by t.animateFloat(0.8f, 1.2f, infiniteRepeatable(tween(800, easing = EaseInOut), RepeatMode.Reverse), label = "ps")
-    val al by t.animateFloat(0.6f, 0.1f, infiniteRepeatable(tween(800, easing = EaseInOut), RepeatMode.Reverse), label = "pa")
-    Canvas(modifier = modifier) { drawCircle(color.copy(alpha = al), size.minDimension / 2 * sc, Offset(size.width / 2, size.height / 2)) }
 }
 
 @Composable

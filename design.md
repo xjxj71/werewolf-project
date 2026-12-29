@@ -19,7 +19,7 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 
 - 6-12 人可配，经典板型全覆盖
 - 12 种 AI 人设（支持自定义编辑），各有性格
-- 语音 + 文字双模态交互（TTS 播报 + 语音输入）
+- 语音 + 文字交互（TTS 语音播报 + 文字输入）
 - 纯单机，无需注册账号
 - LLM 通过智谱 GLM-4.7，TTS 通过小米 MiMo mimo-v2-tts，用户自带 API Key
 - LLM/TTS 分开测试，准入检查确保可用再开始
@@ -366,7 +366,7 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 | 导航 | **Navigation Compose** | 页面路由（13 个页面） |
 | 状态管理 | **StateFlow** + **ViewModel** | 单向数据流（5 个 ViewModel） |
 | 网络 | **OkHttp** | 调用智谱 GLM-4.7 / 小米 MiMo TTS API |
-| 语音 | **SpeechRecognizer** + **MediaPlayer** | 语音输入 + TTS 播放 |
+| 语音 | **MediaPlayer**（TTSPlayer） | TTS 语音播报 |
 | 存储 | **SharedPreferences** | 人设 JSON 持久化 |
 | 构建 | **AGP 8.13.2** + **Gradle 8.13** + **Kotlin 2.1.20** + **JDK 21** | |
 
@@ -381,7 +381,6 @@ Android 端 AI 狼人杀单机游戏。纯单机游玩，仅 AI 推理需要联�
 | `personas` | assets | 12 种人设 JSON + Prompt 模板 MD |
 | `app` | Kotlin | UI 层（Compose Screen + ViewModel + DI） |
 | 数据库 | **Room (SQLite)** | 游戏存档、配置、回放 |
-| 语音输入 | Android SpeechRecognizer | 实时语音转文字 |
 | 语音播放 | MediaPlayer | 播放 AI 语音（TTSPlayer） |
 | 序列化 | Gson | JSON 处理 |
 | 依赖注入 | Hilt | 模块化管理 |
@@ -416,27 +415,18 @@ werewolf-project/
 │   │   └── com/werewolf/app/
 │   │       ├── ui/               # Compose UI 页面
 │   │       │   ├── screens/      # 各页面 Screen
-│   │       │   │   ├── game/     # 游戏内子页面（GameScreen、DaybreakOverlay、LastWordsOverlay、WitchPanel、GameOverScreen、GameBoardScreen、GameInputArea、WolfExplodeOverlay）
-│   │       │   │   └── ...       # HomeScreen、GameConfigScreen、BoardConfigScreen、RoleRevealScreen、SpectatorScreen、RoleGuideScreen、GameStatsScreen、ReplayScreen、PersonaEditorScreen、SettingsScreen、SplashScreen
-│   │       │   ├── components/   # 可复用组件（ActionModal、ChatMessage、GlassCard、PhaseHeader、PlayerAvatar、PlayerSelectionGrid、ToggleSwitch、VoteResultModal、WerewolfButton）
+│   │       │   │   ├── game/     # 游戏内子页面（GameScreen、DaybreakOverlay、LastWordsOverlay、WitchPanel、GameOverScreen、GameBoardScreen、GameInputArea）
+│   │       │   │   └── ...       # HomeScreen、GameConfigScreen、BoardConfigScreen、RoleRevealScreen、RoleGuideScreen、GameStatsScreen、ReplayScreen、PersonaEditorScreen、SettingsScreen、SplashScreen
+│   │       │   ├── components/   # 可复用组件（ActionModal、ChatMessage、GlassCard、ParticleEffects、PhaseHeader、PlayerAvatar、PlayerSelectionGrid、PulsingGlow、SunshineBackground、ToggleSwitch、WerewolfButton）
 │   │       │   ├── theme/        # 主题（Color、Shape、Type、WerewolfTheme）
 │   │       │   ├── MainActivity.kt
-│   │       │   ├── GameScreen.kt（旧，已迁移到 screens/game/）
-│   │       │   ├── GameConfigScreen.kt（旧）
-│   │       │   ├── HomeScreen.kt（旧）
-│   │       │   ├── SettingsScreen.kt（旧）
 │   │       │   ├── SettingsViewModel.kt
-│   │       │   ├── GameStatsScreen.kt（旧）
 │   │       │   ├── GameStatsViewModel.kt
-│   │       │   ├── ReplayScreen.kt（旧）
-│   │       │   ├── PersonaEditorScreen.kt（旧）
-│   │       │   ├── SpectatorScreen.kt（旧）
-│   │       │   ├── VoiceInput.kt
-│   │       │   ├── LLMGate.kt
+│   │       │   ├── ReplayViewModel.kt
+│   │       │   ├── PersonaPrefs.kt
 │   │       │   └── PhaseExt.kt
 │   │       ├── viewmodel/        # ViewModel 层
 │   │       │   ├── GameViewModel.kt
-│   │       │   ├── SpectatorViewModel.kt
 │   │       │   ├── GameRecorder.kt
 │   │       │   ├── GameRepository.kt
 │   │       │   ├── GameSaveManager.kt
@@ -529,7 +519,7 @@ werewolf-project/
 SplashScreen
 └── HomeScreen
     ├── 🎮 开始游戏 → GameConfigScreen → BoardConfigScreen → RoleRevealScreen → GameScreen
-    ├── 👁️ 观战模式 → GameConfigScreen(isSpectator=true) → SpectatorScreen
+    ├── 👁️ 观战模式 → GameConfigScreen(isSpectator=true) → GameScreen（全 AI 观战分支，观战栏支持 1x/1.5x/2x/3x 倍速切换）
     ├── 📖 角色 → RoleGuideScreen
     ├── 📊 战绩 → GameStatsScreen
     ├── 🎭 人设 → PersonaEditorScreen
@@ -541,8 +531,7 @@ GameScreen 内嵌：
 ├── LastWordsOverlay（遗言阶段）
 ├── WitchPanel（女巫操作面板）
 ├── GameOverScreen（游戏结束）
-├── GameInputArea（输入区域）
-└── WolfExplodeOverlay（狼人自爆）
+└── GameInputArea（输入区域，真人文字输入组件 ChatTextInput）
 ```
 
 ### 5.2 已实现页面清单
@@ -551,23 +540,21 @@ GameScreen 内嵌：
 |---|---|---|
 | SplashScreen | `screens/SplashScreen.kt` | 启动页 |
 | HomeScreen | `screens/HomeScreen.kt` | 首页导航（开始/观战/角色/战绩/人设/设置） |
-| GameConfigScreen | `screens/GameConfigScreen.kt` | 选人数 + 守卫/白痴 |
-| BoardConfigScreen | `screens/BoardConfigScreen.kt` | 选择座位号 |
+| GameConfigScreen | `screens/GameConfigScreen.kt` | 选人数 + 守卫/白痴；`isSpectator=true` 时选观战视角并直接进入 GameScreen（观战不经过 BoardConfigScreen/RoleRevealScreen） |
+| BoardConfigScreen | `screens/BoardConfigScreen.kt` | 选择座位号（真人模式） |
 | RoleRevealScreen | `screens/RoleRevealScreen.kt` | 角色 reveal 动画 |
-| GameScreen | `screens/game/GameScreen.kt` | 主游戏界面（路由到各子页面） |
-| SpectatorScreen | `screens/SpectatorScreen.kt` | 观战模式（消息流 + 速度控制 0.5x~5x） |
+| GameScreen | `screens/game/GameScreen.kt` | 主游戏界面（路由到各子页面；同时承载全 AI 观战分支，观战栏支持 1x/1.5x/2x/3x 倍速切换） |
 | RoleGuideScreen | `screens/RoleGuideScreen.kt` | 8 角色技能 + 攻略 Tips |
 | GameStatsScreen | `screens/GameStatsScreen.kt` | 战绩总览 + 按角色统计 + 历史对局（分真人/观战模式 Tab） |
 | ReplayScreen | `screens/ReplayScreen.kt` | 对局回放（从 Room 读取真实夜晚/发言/投票记录） |
 | PersonaEditorScreen | `screens/PersonaEditorScreen.kt` | 12 人设编辑（名字/性格/风格/数值滑块 → SharedPreferences） |
-| SettingsScreen | `screens/SettingsScreen.kt` | LLM Key + TTS Key 分开配置 + 独立测试连接 + 高级设置（模型ID/API地址可配置）+ Room 持久化 |
+| SettingsScreen | `screens/SettingsScreen.kt` | LLM/TTS Key 分开配置 + 服务商预设与「获取模型」下拉 + 独立测试连接 + 高级设置（模型ID/API地址可配置）+ 显示与动效开关 + Room 持久化 |
 
 ### 5.3 ViewModel 清单
 
 | ViewModel | 注入依赖 | 职责 |
 |---|---|---|
-| GameViewModel | Context, Engine, AI, TTS, Recorder, DAO, SaveManager, Repository | 主游戏流程控制（含 PK 流程、狼王带走、警长竞选） |
-| SpectatorViewModel | Engine, AI, TTS, Recorder, DAO, Repository | 全 AI 观战流程 |
+| GameViewModel | Context, Engine, AI, TTS, Recorder, DAO, SaveManager, Repository | 主游戏流程控制（含 PK 流程、狼王带走、警长竞选）+ 全 AI 观战流程（isSpectator） |
 | GameStatsViewModel | GameRepository | 战绩查询（分 human/spectator 模式） |
 | SettingsViewModel | ApiConfig, LLMClient, TTSClient, GameDao | 配置读写 + LLM/TTS 测试 + 测试状态持久化 |
 
@@ -771,7 +758,7 @@ CREATE TABLE police_badge_log (
 1. 选择板型 → 6/9/10/12 人
 2. 选择座位号 → BoardConfigScreen
 3. 角色 reveal → RoleRevealScreen
-4. 分配 AI 人设 → 随机 / 自选（确保不重复）
+4. 分配 AI 人设 → AI 人设随机分配（确保不重复；人设自选入口未实现，列入文末 v1.1 候选规划）
 5. 初始化 GameState
 6. 进入首夜
 7. [仅 12 人局] 首夜结束后的首日天亮进行警长竞选
@@ -837,7 +824,7 @@ CREATE TABLE police_badge_log (
 ### 8.3 AI 发言生成时序
 
 ```
-轮到 AI 玩家发言
+轮到 AI 玩家发言（串行队列推进）
     │
     ▼
 ┌──────────────────┐
@@ -850,49 +837,43 @@ CREATE TABLE police_badge_log (
          ▼
 ┌──────────────────┐
 │ 2. 调用 LLM API  │ ← 用户配置的模型 + Key
-│   流式返回文本    │
+│   一次性返回完整文本│    （非流式接口，不逐字上屏）
 └────────┬─────────┘
          ▼
 ┌──────────────────┐
-│ 3. 并行处理       │
-│  ├─ 文字 → UI    │ ← 实时显示
-│  └─ 文本 → TTS   │ ← mimo-v2-tts
+│ 3. 进入串行发言队列│ ← enqueueSpokenMessage 排队，
+│   （暂不提前上屏） │    前序发言未播完时排队等待
 └────────┬─────────┘
          ▼
 ┌──────────────────┐
-│ 4. 语音流式播放   │ ← 边生成边播放
-└──────────────────┘
+│ 4. 轮到该玩家发言 │ ← 发言文字整段上屏 + TTS（mimo-v2-tts）
+│   文字上屏并播 TTS│    合成后 MediaPlayer 播放；awaitSpeechIdle
+└──────────────────┘    等待播报完成后再推进后续玩家
 ```
 
 ### 8.4 真人玩家发言
 
-```
-方式 A：语音输入
-  ┌──────────────┐
-  │ 按住录音按钮   │
-  │ AudioRecord   │
-  └──────┬───────┘
-         ▼
-  ┌──────────────┐
-  │ STT 识别     │ ← Android SpeechRecognizer
-  │ 生成文字      │
-  └──────┬───────┘
-         ▼
-  ┌──────────────┐
-  │ 文字 → TTS   │ ← 可选：用统一语音播报
-  │ 或播放原声    │
-  └──────────────┘
+真人玩家通过 `GameInputArea` 中的文字输入组件 `ChatTextInput` 发言（用于 `DAY_SPEECH` 与 `PK_SPEECH` 阶段的真人发言输入）：
 
-方式 B：文字输入
-  ┌──────────────┐
-  │ 键盘输入文字   │
-  └──────┬───────┘
-         ▼
-  ┌──────────────┐
-  │ 文字 → TTS   │ ← 可选：合成语音
-  │ 直接显示文字   │
-  └──────────────┘
 ```
+文字输入流程
+  ┌──────────────────────┐
+  │ OutlinedTextField    │ ← 键盘输入文字（minHeight 56dp，
+  │ 输入发言内容          │    rememberSaveable 保留草稿）
+  └──────┬───────────────┘
+         ▼
+  ┌──────────────────────┐
+  │ 点击「发送」按钮 或    │ ← 发送条件：text.isNotBlank() && !isProcessing
+  │ 键盘 IME Send 动作    │    （ImeAction.Send + KeyboardActions.onSend）
+  └──────┬───────────────┘
+         ▼
+  ┌──────────────────────┐
+  │ onSendMessage(text)  │ ← 提交 text.trim() 并清空输入框，
+  │ 发言文字进入消息流     │    推进对局流程
+  └──────────────────────┘
+```
+
+> 语音输入（STT）未实现，已列入文末「v1.1 候选规划（未实现）」。
 
 ---
 
@@ -905,7 +886,7 @@ CREATE TABLE police_badge_log (
 | Prompt 缓存 | system prompt 固定部分复用 | 省 token ~30% |
 | 历史压缩 | 超长历史做摘要 | 省 token ~40% |
 | 并行推理 | 夜间 AI 同时决策 | 时间 -50% |
-| 流式输出 | 边想边说 | 体感延迟低 |
+| 串行发言队列 | 前一位文字上屏并播完 TTS 后再推进下一位 | 避免文字/语音抢话与提前剧透 |
 | 发言长度控制 | 限制 50-200 字 | 避免废话 |
 
 ### 9.2 单局成本估算（12 人局，10 轮）
@@ -955,7 +936,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 ### Phase 3 — 打磨上线 ✅
 
 - [x] UI 统一：消息气泡 + 状态栏 + 阶段指示 + 按钮样式
-- [x] TTS 语音播报 + 语音输入
+- [x] TTS 语音播报（真人发言为文字输入）
 - [x] 人设编辑持久化 + 存档/读档
 - [x] 游戏录制（Room 回放数据）
 - [x] 应用图标 + LLM/TTS 准入检查
@@ -996,7 +977,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 | 9 | 测试连接闪退 | withContext(IO) + 全异常捕获 |
 | 10 | 观战女巫闪退 | try-catch + LLM 决策 |
 | 11 | 人设编辑不持久化 | SharedPreferences JSON |
-| 12 | 设置按钮样式不统一 | Button 高度48dp 统一 |
+| 12 | 设置按钮样式不统一 | Button 最小高度 heightIn(min = 48.dp) 统一（替代固定 height(48.dp)） |
 | 13 | LLMClient max_tokens 硬编码 65536 | 改用 config.getMaxTokens()，默认值 2048 |
 | 14 | LLMClient temperature 硬编码 1.0 | 改用 config.getTemperature()，添加 do_sample:true |
 | 15 | TTSPlayer.prepare() 阻塞主线程 | 改用 prepareAsync() + setOnPreparedListener |
@@ -1018,7 +999,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - PK 投票流程简化
 - 存档/读档代码可用但未暴露首页入口
 - 人设编辑需新开游戏生效
-- 语音输入依赖系统 Google 语音识别
+- 语音输入（STT）未实现，真人发言当前仅支持文字输入（见文末 v1.1 候选规划）
 
 ---
 
@@ -1026,7 +1007,7 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| LLM API 延迟高 | AI 发言等待时间长 | 流式输出 + 思考动画 + 超时降级（模板发言） |
+| LLM API 延迟高 | AI 发言等待时间长 | 思考动画（isProcessing 提示）+ 超时降级（模板发言） |
 | LLM API 不稳定 | 游戏卡死 | 重试机制 + 本地降级方案 |
 | AI 发言同质化 | 长期玩无聊 | 人设差异化 prompt + 定期更新人设 |
 | 语音合成延迟 | 体验差 | 异步生成 + 先显示文字 |
@@ -1073,10 +1054,9 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - **回放**：Room night_action / speech_record / vote_record ✅
 - **人设**：SharedPreferences JSON ✅
 
-### ✅ 语音 — 全部实现
+### ✅ 语音播报 — 已实现
 
 - **TTS 播报**：TTSPlayer + MediaPlayer（prepareAsync） ✅
-- **语音输入**：SpeechRecognizer + 🎤 ✅
 - **TTS 错误处理**：setOnErrorListener + 临时文件清理 ✅
 
 ### ⚠️ 已知局限
@@ -1106,3 +1086,14 @@ TTS：约 15,000 字 → 约 ¥0.15/局
 - 所有 bug 修复和功能更新记录在 `CHANGELOG.md`（项目根目录）
 - 每个版本一个章节，包含：Bug 修复、功能优化、改动文件列表
 - 日期格式：`YYYY-MM-DD`
+
+---
+
+## v1.1 候选规划（未实现）
+
+以下条目**均未在当前版本实现**，仅作后续版本候选方向记录（原独立观战页源码 `SpectatorScreen` 已随零调用死代码清理下线，观战现由 `GameScreen` 分支承载）：
+
+1. **STT 语音输入**：真人发言的语音识别转文字（原设想基于 Android SpeechRecognizer 与录音权限；当前未集成任何 STT 能力，AndroidManifest 亦未声明录音权限，真人发言统一走 `ChatTextInput` 文字输入）。
+2. **AI 人设自选入口**：开局时由玩家手动为 AI 指定人设（当前创建流程仅为随机分配且不重复，自定义人设仅能通过人设编辑页修改内容后由随机分配命中）。
+3. **LLM 流式逐字上屏**：LLM 流式输出 token 并逐字渲染到聊天流（当前 LLM 一次性返回完整发言文本，经串行语音队列轮到该玩家时整段上屏并同步触发 TTS 播报）。
+4. **独立观战页**：独立于对局页的纯观战界面（当前全 AI 观战直接复用 `GameConfigScreen(isSpectator=true)` → `GameScreen` 观战分支，倍速档位为 1x / 1.5x / 2x / 3x）。

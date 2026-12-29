@@ -3,23 +3,16 @@ package com.werewolf.app.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -56,43 +49,6 @@ fun ChatMessage(
             MessageType.SYSTEM -> SystemMessage(message, modifier)
             MessageType.AI -> AiMessage(message, modifier)
             MessageType.SELF -> SelfMessage(message, modifier)
-        }
-    }
-}
-
-@Composable
-fun TypingIndicator(
-    sender: String,
-    emoji: String,
-    modifier: Modifier = Modifier
-) {
-    val extraColors = WerewolfTheme.extraColors
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = extraColors.cardBg,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            SenderLine(emoji = emoji, sender = sender, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(3) { i ->
-                    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "dot$i")
-                    val alpha by infiniteTransition.animateFloat(
-                        initialValue = 0.3f, targetValue = 1f,
-                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                            animation = androidx.compose.animation.core.tween(400, delayMillis = i * 150),
-                            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-                        ), label = "dotAlpha$i"
-                    )
-                    Text("●", fontSize = 8.sp, color = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
-                }
-                Text("思考中...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
         }
     }
 }
